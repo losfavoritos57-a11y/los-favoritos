@@ -18,3 +18,9 @@ App instalable (PWA) de la pichanga: plantel, partidos, goles, notas, ranking y 
 - Íconos: `npm run icons` vuelve a dibujarlos en `icons/`.
 - El SQL se puede volver a correr completo sin perder datos.
 - Si cambias archivos de la app, sube el número de `CACHE` en `sw.js` para que los celulares bajen la versión nueva.
+
+## Avisos al celular
+
+- La base de datos revisa cada minuto (`priv.push_tick`, con pg_cron) si hay algo que avisar y se lo pasa a `netlify/functions/avisos.mjs`, que lo envía.
+- Las llaves se crean solas la primera vez y quedan solo en la base de datos. No hay que copiar nada.
+- Si cambia la dirección del sitio, hay que cambiarla también en `priv.push_tick`.

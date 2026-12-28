@@ -94,6 +94,36 @@ create table if not exists public.intentos (
 );
 alter table public.intentos add column if not exists ultimo timestamptz not null default now();
 
+-- ---------- avisos al celular ----------
+-- Llaves para firmar los avisos. Se crean solas la primera vez (ver priv.push_tick); la privada nunca sale a la app.
+create table if not exists public.push_config (
+  id int primary key default 1 check (id = 1),
+  publica text,
+  privada text,
+  pedido bigint,
+  pedido_ts timestamptz
+);
+insert into public.push_config (id) values (1) on conflict do nothing;
+-- Celulares que activaron los avisos.
+create table if not exists public.push_subs (
+  endpoint text primary key check (char_length(endpoint) <= 1000),
+  p256dh text not null check (char_length(p256dh) between 80 and 100),
+  auth text not null check (char_length(auth) between 16 and 40),
+  player_id uuid not null references public.players(id) on delete cascade,
+  creado timestamptz not null default now()
+);
+-- Avisos por mandar o ya mandados. La clave evita repetir el mismo aviso.
+create table if not exists public.avisos (
+  clave text primary key,
+  tipo text not null check (tipo in ('fecha', 'cupos', 'votar')),
+  ref uuid,
+  autor uuid,
+  desde timestamptz not null default now(),
+  enviado timestamptz
+);
+-- Envíos en curso: para leer la respuesta y borrar los celulares que ya no reciben avisos.
+create table if not exists public.push_envios (req bigint primary key, creado timestamptz not null default now());
+
 -- Sin políticas: nadie entra directo a las tablas, solo por las funciones.
 alter table public.config   enable row level security;
 alter table public.players  enable row level security;
@@ -102,8 +132,13 @@ alter table public.notas    enable row level security;
 alter table public.anotados enable row level security;
 alter table public.proxima  enable row level security;
 alter table public.intentos enable row level security;
+alter table public.push_config enable row level security;
+alter table public.push_subs   enable row level security;
+alter table public.avisos      enable row level security;
+alter table public.push_envios enable row level security;
 revoke all on public.config, public.players, public.matches, public.notas,
-  public.anotados, public.proxima, public.intentos from anon, authenticated;
+  public.anotados, public.proxima, public.intentos,
+  public.push_config, public.push_subs, public.avisos, public.push_envios from anon, authenticated;
 
 -- ---------- funciones internas (no accesibles desde la app) ----------
 create schema if not exists priv;
@@ -182,6 +217,98 @@ create or replace function priv.pin_valido(p text) returns boolean language sql 
   select p ~ '^[0-9]{4}$'
 $$;
 
+create or replace function priv.hoy() returns date language sql stable as $$
+  select (now() at time zone 'America/Santiago')::date
+$$;
+
+create or replace function priv.fecha_larga(f date) returns text language sql immutable as $$
+  select (array['domingo','lunes','martes','miércoles','jueves','viernes','sábado'])[extract(dow from f)::int + 1] || ' ' || extract(day from f)::int
+    || ' de ' || (array['enero','febrero','marzo','abril','mayo','junio','julio','agosto','septiembre','octubre','noviembre','diciembre'])[extract(month from f)::int]
+$$;
+
+-- Corre cada minuto (pg_cron). Crea las llaves la primera vez, limpia celulares dados de baja
+-- y manda los avisos pendientes por la función /api/avisos del sitio (netlify/functions/avisos.mjs).
+create or replace function priv.push_tick() returns void
+language plpgsql security definer set search_path = public, extensions, pg_temp as $$
+declare url constant text := 'https://elegant-centaur-556fb9.netlify.app/api/avisos';
+  c public.push_config; pr public.proxima; av public.avisos; m public.matches; r record; j jsonb;
+  hora_local time := (now() at time zone 'America/Santiago')::time;
+  n int; faltan int; titulo text; cuerpo text; ver text; para uuid[]; envios jsonb := '[]'; req bigint;
+begin
+  if not pg_try_advisory_xact_lock(hashtext('push_tick')) then return; end if;
+  select * into c from public.push_config where id = 1;
+
+  if c.privada is null then
+    if c.pedido is not null then
+      select * into r from net._http_response where id = c.pedido;
+      if found and r.status_code = 200 then
+        begin j := r.content::jsonb->'llaves'; exception when others then j := null; end;
+        if char_length(j->>'publica') = 87 and char_length(j->>'privada') = 43 then
+          update public.push_config set publica = j->>'publica', privada = j->>'privada', pedido = null where id = 1;
+          delete from net._http_response where id = c.pedido; -- que la llave privada no quede copiada ahí
+          return;
+        end if;
+      end if;
+      if c.pedido_ts > now() - interval '10 minutes' then return; end if; -- espera antes de volver a pedirlas
+    end if;
+    req := net.http_post(url := url, body := '{"accion":"generar"}'::jsonb, timeout_milliseconds := 20000);
+    update public.push_config set pedido = req, pedido_ts = now() where id = 1;
+    return;
+  end if;
+
+  for r in select e.req, h.status_code, h.content from public.push_envios e join net._http_response h on h.id = e.req loop
+    if r.status_code = 200 then
+      begin
+        delete from public.push_subs where endpoint in (select jsonb_array_elements_text(r.content::jsonb->'muertas'));
+      exception when others then null; end;
+    end if;
+    delete from public.push_envios where push_envios.req = r.req;
+  end loop;
+  delete from public.push_envios where creado < now() - interval '1 day';
+  delete from public.avisos where enviado < now() - interval '60 days';
+
+  select * into pr from public.proxima where id = 1 for update; -- que no cambien la fecha mientras se arma el aviso
+  select count(*) into n from public.anotados;
+  faltan := case when pr.cupos > 0 then pr.cupos - n end;
+  -- La tarde anterior: a los que no se han anotado, si quedan cupos. No se junta con un aviso de fecha recién mandado.
+  if pr.fecha = priv.hoy() + 1 and hora_local between '19:00' and '22:00' and (faltan is null or faltan > 0)
+    and not exists (select 1 from public.avisos where clave = 'fecha' and (enviado is null or enviado > now() - interval '2 hours')) then
+    insert into public.avisos (clave, tipo) values ('cupos:' || pr.fecha, 'cupos') on conflict do nothing;
+  end if;
+
+  for av in select * from public.avisos where enviado is null and desde <= now() order by desde for update loop
+    update public.avisos set enviado = now() where clave = av.clave;
+    continue when av.desde < now() - interval '1 day'; -- quedó viejo: ya no sirve avisar
+    para := null;
+    if av.tipo = 'fecha' and pr.fecha >= priv.hoy() then
+      titulo := '⚽ Hay pichanga: ' || priv.fecha_larga(pr.fecha);
+      cuerpo := concat_ws(' · ', nullif(pr.hora, ''), nullif(pr.lugar, ''), '¿Vas? Anótate en la app.');
+      ver := 'proxima'; select array_agg(id) into para from public.players;
+    elsif av.tipo = 'cupos' and pr.fecha = priv.hoy() + 1 then
+      titulo := '⏳ Mañana hay pichanga';
+      cuerpo := case when faltan is null then 'Todavía no te anotas. ¿Vas?' when faltan = 1 then 'Falta 1 para completar. ¿Vas?' else 'Faltan ' || faltan || ' para completar. ¿Vas?' end;
+      ver := 'proxima'; select array_agg(id) into para from public.players where id not in (select player_id from public.anotados);
+    elsif av.tipo = 'votar' then
+      select * into m from public.matches where id = av.ref and borrado is null;
+      if found then
+        titulo := '🐱 Pon tus notas';
+        cuerpo := 'Ya está el resultado vs ' || coalesce(nullif(m.rival, ''), 'el rival') || ' (' || m.goles_a || '–' || m.goles_b || '). Tus notas eligen al gato.';
+        ver := 'partidos'; select array_agg(x) into para from unnest(m.equipo_a) x where x not in (select rater from public.notas where match_id = m.id);
+      end if;
+    end if;
+    continue when para is null;
+    envios := envios || coalesce((select jsonb_agg(jsonb_build_object('endpoint', s.endpoint, 'p256dh', s.p256dh, 'auth', s.auth,
+        'titulo', titulo, 'cuerpo', cuerpo, 'ver', ver, 'tag', av.clave))
+      from public.push_subs s where s.player_id = any(para) and s.player_id is distinct from av.autor), '[]');
+  end loop;
+  -- En tandas de 100.
+  for j in select jsonb_agg(x.v) from jsonb_array_elements(envios) with ordinality x(v, i) group by (x.i - 1) / 100 loop
+    req := net.http_post(url := url, timeout_milliseconds := 25000,
+      body := jsonb_build_object('llaves', jsonb_build_object('publica', c.publica, 'privada', c.privada), 'envios', j));
+    insert into public.push_envios (req) values (req);
+  end loop;
+end $$;
+
 revoke all on all functions in schema priv from public, anon, authenticated;
 
 -- ---------- funciones públicas (las que usa la app) ----------
@@ -229,6 +356,7 @@ begin
   end if;
   return jsonb_build_object('ok', true, 'errorJugador', err_jugador, 'minVotos', min_votos,
     'registroAbierto', (select registro_abierto from public.config where id = 1),
+    'pushClave', (select publica from public.push_config where id = 1),
     'votantes', coalesce((select jsonb_object_agg(n.match_id, n.c) from (select match_id, count(*) c from public.notas
       join public.matches m on m.id = match_id and m.borrado is null group by match_id) n), '{}'),
     'notasRes', coalesce((select jsonb_agg(jsonb_build_object('matchId', x.match_id, 'id', x.k, 'suma', x.s, 'n', x.c))
@@ -382,6 +510,11 @@ begin
     insert into public.matches (fecha, lugar, rival, equipo_a, equipo_b, goles_a, goles_b, goles, asist, mvp, posiciones, creado_por)
     values ((d->>'fecha')::date, trim(coalesce(d->>'lugar', '')), trim(coalesce(d->>'rival', '')), ea, eb, ga, gb, g, s, mv, ps, (au->>'jugador')::uuid)
     returning id into nid;
+    -- Aviso para votar, solo si el partido es de estos días (no al cargar partidos antiguos).
+    if (d->>'fecha')::date between priv.hoy() - 3 and priv.hoy() then
+      insert into public.avisos (clave, tipo, ref, autor, desde)
+      values ('votar:' || nid, 'votar', nid, (au->>'jugador')::uuid, now() + interval '2 minutes') on conflict do nothing;
+    end if;
   else
     update public.matches set fecha = (d->>'fecha')::date, lugar = trim(coalesce(d->>'lugar', '')), rival = trim(coalesce(d->>'rival', '')),
       equipo_a = ea, equipo_b = eb, goles_a = ga, goles_b = gb, goles = g, asist = s, mvp = mv, posiciones = ps
@@ -537,16 +670,54 @@ end $$;
 
 create or replace function public.guardar_proxima(a jsonb, d jsonb) returns jsonb
 language plpgsql security definer set search_path = public, extensions, pg_temp as $$
-declare au jsonb;
+declare au jsonb; antes public.proxima; ahora public.proxima;
 begin
   au := priv.auth(a, true);
   if not (au->>'ok')::boolean then return au; end if;
+  select * into antes from public.proxima where id = 1;
   insert into public.proxima (id, fecha, hora, lugar, cupos)
   values (1, nullif(d->>'fecha', '')::date, coalesce(d->>'hora', ''), trim(coalesce(d->>'lugar', '')), coalesce(nullif(d->>'cupos', '')::int, 0))
-  on conflict (id) do update set fecha = excluded.fecha, hora = excluded.hora, lugar = excluded.lugar, cupos = excluded.cupos;
+  on conflict (id) do update set fecha = excluded.fecha, hora = excluded.hora, lugar = excluded.lugar, cupos = excluded.cupos
+  returning * into ahora;
+  -- Aviso de fecha nueva o cambiada (cambiar solo los cupos no avisa). Espera 2 minutos por si la están corrigiendo.
+  if ahora.fecha is not null and (ahora.fecha, ahora.hora, ahora.lugar) is distinct from (antes.fecha, antes.hora, antes.lugar) then
+    insert into public.avisos (clave, tipo, autor, desde) values ('fecha', 'fecha', (au->>'jugador')::uuid, now() + interval '2 minutes')
+    on conflict (clave) do update set autor = excluded.autor, desde = excluded.desde, enviado = null;
+  end if;
   return jsonb_build_object('ok', true);
 exception when check_violation or invalid_text_representation or invalid_datetime_format or datetime_field_overflow then
   return jsonb_build_object('ok', false, 'error', 'datos');
+end $$;
+
+-- Activar los avisos en este celular: el jugador con su PIN. Máximo 5 aparatos por jugador (quedan los últimos).
+create or replace function public.push_suscribir(a jsonb, p_sub jsonb) returns jsonb
+language plpgsql security definer set search_path = public, extensions, pg_temp as $$
+declare au jsonb; yo uuid; e text := p_sub->>'endpoint';
+begin
+  au := priv.auth(jsonb_build_object('grupo', a->>'grupo', 'jugador', a->>'jugador', 'pin', a->>'pin'), true);
+  if not (au->>'ok')::boolean then return au; end if;
+  yo := (au->>'jugador')::uuid;
+  if e is null or e !~ '^https://(fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|[a-z0-9.-]+\.push\.apple\.com|[a-z0-9.-]+\.notify\.windows\.com)/' then
+    return jsonb_build_object('ok', false, 'error', 'datos');
+  end if;
+  insert into public.push_subs (endpoint, p256dh, auth, player_id) values (e, p_sub->>'p256dh', p_sub->>'auth', yo)
+  on conflict (endpoint) do update set p256dh = excluded.p256dh, auth = excluded.auth, player_id = excluded.player_id, creado = now();
+  delete from public.push_subs where player_id = yo and endpoint not in
+    (select endpoint from public.push_subs where player_id = yo order by creado desc, (endpoint = e) desc limit 5);
+  return jsonb_build_object('ok', true);
+exception when check_violation or not_null_violation then
+  return jsonb_build_object('ok', false, 'error', 'datos');
+end $$;
+
+-- Apagar los avisos de un celular: solo los propios.
+create or replace function public.push_baja(a jsonb, p_endpoint text) returns jsonb
+language plpgsql security definer set search_path = public, extensions, pg_temp as $$
+declare au jsonb;
+begin
+  au := priv.auth(jsonb_build_object('grupo', a->>'grupo', 'jugador', a->>'jugador', 'pin', a->>'pin'), true);
+  if not (au->>'ok')::boolean then return au; end if;
+  delete from public.push_subs where endpoint = p_endpoint and player_id = (au->>'jugador')::uuid;
+  return jsonb_build_object('ok', true);
 end $$;
 
 -- Administrador: cambiar la clave del grupo y/o la de administrador ('' = no cambiar).
@@ -606,11 +777,20 @@ revoke all on function public.configurar(text, text), public.configurado(), publ
   public.votar(jsonb, uuid, jsonb, uuid), public.anotar(jsonb, uuid, boolean), public.vaciar_anotados(jsonb),
   public.guardar_proxima(jsonb, jsonb), public.ping(),
   public.papelera(jsonb), public.restaurar_partido(jsonb, uuid), public.cambiar_claves(jsonb, text, text),
-  public.registro(jsonb, boolean), public.respaldo(jsonb), public.guardar_alineacion(jsonb, jsonb), public.crear_parche(jsonb, jsonb) from public;
+  public.registro(jsonb, boolean), public.respaldo(jsonb), public.guardar_alineacion(jsonb, jsonb), public.crear_parche(jsonb, jsonb),
+  public.push_suscribir(jsonb, jsonb), public.push_baja(jsonb, text) from public;
 grant execute on function public.configurar(text, text), public.configurado(), public.entrar(jsonb),
   public.estado(jsonb), public.crear_jugador(jsonb, jsonb, text), public.editar_jugador(jsonb, uuid, jsonb, text),
   public.borrar_jugador(jsonb, uuid), public.guardar_partido(jsonb, uuid, jsonb), public.borrar_partido(jsonb, uuid),
   public.votar(jsonb, uuid, jsonb, uuid), public.anotar(jsonb, uuid, boolean), public.vaciar_anotados(jsonb),
   public.guardar_proxima(jsonb, jsonb), public.ping(),
   public.papelera(jsonb), public.restaurar_partido(jsonb, uuid), public.cambiar_claves(jsonb, text, text),
-  public.registro(jsonb, boolean), public.respaldo(jsonb), public.guardar_alineacion(jsonb, jsonb), public.crear_parche(jsonb, jsonb) to anon;
+  public.registro(jsonb, boolean), public.respaldo(jsonb), public.guardar_alineacion(jsonb, jsonb), public.crear_parche(jsonb, jsonb),
+  public.push_suscribir(jsonb, jsonb), public.push_baja(jsonb, text) to anon;
+
+-- ---------- reloj de los avisos ----------
+create extension if not exists pg_net with schema extensions;
+create extension if not exists pg_cron with schema pg_catalog;
+select cron.schedule('favoritos-avisos', '* * * * *', 'select priv.push_tick()');
+select cron.schedule('favoritos-limpieza', '23 9 * * *', $$delete from cron.job_run_details where end_time < now() - interval '2 days'
+  and jobid in (select jobid from cron.job where jobname in ('favoritos-avisos', 'favoritos-limpieza'))$$);

@@ -1,6 +1,6 @@
 import { CONFIG } from './config.js';
 
-const VERSION = 'v19'; // subirla junto con CACHE en sw.js y version.json en cada publicación
+const VERSION = 'v20'; // subirla junto con CACHE en sw.js y version.json en cada publicación
 const POS = { POR: 'Arquero', DEF: 'Defensa', MED: 'Volante', DEL: 'Delantero' };
 const POS_ICO = { POR: '🧤', DEF: '🛡️', MED: '⚙️', DEL: '⚽' };
 const POS_CORTO = { POR: 'Arq', DEF: 'Def', MED: 'Vol', DEL: 'Del' };
@@ -9,7 +9,7 @@ const rivalDe = m => m.rival || 'Rival';
 const resultado = (a, b) => a > b ? 'Ganamos' : a < b ? 'Perdimos' : 'Empatamos';
 const VISTAS = ['ranking', 'partidos', 'plantel', 'proxima'];
 const S = { players: [], matches: [], notasRes: [], figuraRes: [], votantes: {}, misVotos: [], minVotos: 3, registroAbierto: true, anotados: [], proxima: null, cargado: false, sinRed: false,
-  view: 'ranking', sort: 'pts', rankPos: '', posSort: 'nota', periodo: '', pantalla: 'cargando' };
+  view: 'ranking', sort: 'pts', rankPos: '', posSort: 'nota', periodo: '', verRivales: false, pushClave: null, pantalla: 'cargando' };
 
 /* ---------- sesión (queda guardada solo en este celular) ---------- */
 const KEY = 'favoritos-sesion';
@@ -20,10 +20,12 @@ const auth = () => ({ grupo: SES.grupo || '', jugador: SES.jugador || '', pin: S
 const esAdmin = () => !!SES.admin;
 
 /* ---------- conexión con Supabase ---------- */
+// Corta una conexión que se quedó pegada: si no, los botones de guardar dejarían de responder.
+function corte(ms) { const c = new AbortController(); setTimeout(() => c.abort(), ms); return c.signal; }
 async function rpc(fn, args = {}) {
   const headers = { 'Content-Type': 'application/json', apikey: CONFIG.supabaseKey };
   if (!CONFIG.supabaseKey.startsWith('sb_')) headers.Authorization = 'Bearer ' + CONFIG.supabaseKey;
-  const r = await fetch(CONFIG.supabaseUrl + '/rest/v1/rpc/' + fn, { method: 'POST', headers, body: JSON.stringify(args) });
+  const r = await fetch(CONFIG.supabaseUrl + '/rest/v1/rpc/' + fn, { method: 'POST', headers, body: JSON.stringify(args), signal: corte(20000) });
   if (!r.ok) throw new Error('http ' + r.status);
   return r.json();
 }
@@ -61,7 +63,7 @@ function manejarError(code) {
   else if (code === 'admin') { delete SES.admin; guardarSes(); render(); }
   else if (code === 'sin_jugador') { quienEres(); }
 }
-function olvidarJugador() { delete SES.jugador; delete SES.pin; guardarSes(); S.misVotos = []; S.errorJugador = null; }
+function olvidarJugador() { apagarPush(); delete SES.jugador; delete SES.pin; guardarSes(); S.misVotos = []; S.errorJugador = null; }
 // Ejecuta una acción que cambia datos. Devuelve la respuesta si salió bien, o null.
 async function accion(fn, args, okMsg) {
   let r;
@@ -81,7 +83,7 @@ async function refrescar() {
   if (!r.ok) { manejarError(r.error); return; }
   S.players = r.players || []; S.matches = r.matches || [];
   S.notasRes = r.notasRes || []; S.figuraRes = r.figuraRes || []; S.votantes = r.votantes || {}; S.misVotos = r.misVotos || [];
-  S.minVotos = r.minVotos || 3; S.registroAbierto = r.registroAbierto !== false;
+  S.minVotos = r.minVotos || 3; S.registroAbierto = r.registroAbierto !== false; S.pushClave = r.pushClave || null;
   S.anotados = r.anotados || []; S.proxima = r.proxima || null; S.cargado = true;
   if (SES.jugador && (!pById(SES.jugador) || r.errorJugador === 'pin' || r.errorJugador === 'jugador')) {
     if (r.errorJugador === 'pin') toast(ERRORES.pin + ' Vuelve a elegir tu jugador.');
@@ -90,6 +92,7 @@ async function refrescar() {
   S.errorJugador = r.errorJugador || null;
   S.pantalla = 'app';
   render();
+  revisarPush();
 }
 
 /* ---------- utilidades ---------- */
@@ -98,7 +101,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const pById = id => S.players.find(p => p.id === id);
 const pName = id => { const p = pById(id); return p ? (p.apodo || p.nombre) : '(eliminado)'; };
 const myPlayer = () => SES.jugador ? pById(SES.jugador) : null;
-const today = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+const today = () => ymd(new Date());
 const fmtFecha = (f, opt = { weekday: 'short', day: 'numeric', month: 'short' }) => { if (!f) return ''; const d = new Date(f + 'T12:00:00'); return isNaN(d) ? f : d.toLocaleDateString('es-CL', opt); };
 const fmt1 = n => n == null ? '–' : n.toFixed(1).replace('.', ',');
 let toastT;
@@ -179,6 +183,187 @@ function ranked(st, key) {
   });
 }
 
+/* ---------- rivales ---------- */
+// El rival se escribe a mano: "Los Tigres", "los tigres " y "LOS TIGRES" son el mismo.
+const claveRival = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+function rivales() {
+  const rs = Object.create(null); // sin propiedades heredadas: un rival se puede llamar "Constructor"
+  for (const m of [...S.matches].sort(byFecha)) {
+    const k = claveRival(m.rival), a = +m.golesA || 0, b = +m.golesB || 0;
+    const r = rs[k] ??= { k, nombre: '', ms: [], pg: 0, pe: 0, pp: 0, gf: 0, gc: 0, forma: [] };
+    r.nombre = k ? m.rival.trim() : 'Sin nombre'; // queda como lo escribieron la última vez
+    const x = a > b ? 'G' : a < b ? 'P' : 'E';
+    r.ms.push(m); r.gf += a; r.gc += b; r[{ G: 'pg', E: 'pe', P: 'pp' }[x]]++; r.forma.push(x);
+  }
+  return Object.values(rs).sort((x, y) => !x.k - !y.k || y.ms.length - x.ms.length || x.nombre.localeCompare(y.nombre));
+}
+const balance = r => r.pg > r.pp ? 'Vamos arriba' : r.pg < r.pp ? 'Van arriba ellos' : 'Vamos parejos';
+const golesTxt = n => `${n} gol${n === 1 ? '' : 'es'}`;
+function vRivales() {
+  return `<div class="lista">${rivales().map(r => `<button class="it" data-rival="${esc(r.k)}"><span><span class="pname">${esc(r.nombre)}</span><br><span class="muted small num">${r.ms.length} partido${r.ms.length === 1 ? '' : 's'} · ${r.pg} ganado${r.pg === 1 ? '' : 's'}, ${r.pe} empatado${r.pe === 1 ? '' : 's'}, ${r.pp} perdido${r.pp === 1 ? '' : 's'}</span></span>${forma(r.forma.slice(-5))}</button>`).join('')}</div>
+    <p class="muted small">Toca un rival para ver el historial completo. Los partidos se juntan por el nombre del rival: si uno quedó escrito distinto, corrígelo en "Editar partido".</p>`;
+}
+function rivalSheet(k) {
+  const r = rivales().find(x => x.k === k); if (!r) return;
+  const g = {}; for (const m of r.ms) for (const [id, n] of Object.entries(m.goles || {})) if (pById(id) && +n > 0) g[id] = (g[id] || 0) + +n;
+  const gol = Object.entries(g).sort((a, b) => b[1] - a[1]), tope = gol.filter(x => x[1] === gol[0][1]).map(x => x[0]);
+  openSheet(`<h2>vs ${esc(r.nombre)}</h2><div class="small" style="opacity:.85">${balance(r)}</div>`, `
+    <div class="statgrid num" style="grid-template-columns:1fr 1fr">
+      <div><div class="v">${r.ms.length}</div><div class="k">Jugados</div></div>
+      <div><div class="v">${r.pg}-${r.pe}-${r.pp}</div><div class="k">G-E-P</div></div>
+      <div><div class="v">${r.gf}</div><div class="k">Goles nuestros</div></div>
+      <div><div class="v">${r.gc}</div><div class="k">Goles de ellos</div></div>
+    </div>
+    ${gol.length ? `<p style="margin:0">⚽ Quien más les ha hecho: <strong>${esc(nombresFigura(tope))}</strong>, ${golesTxt(gol[0][1])}${tope.length > 1 ? ' cada uno' : ''}.</p>` : ''}
+    <div><div class="lbl2" style="margin-bottom:6px">Todos los partidos</div><div class="lista">${[...r.ms].reverse().map(m => { const a = +m.golesA || 0, b = +m.golesB || 0; return `<button class="it" data-match="${esc(m.id)}"><span>${forma([a > b ? 'G' : a < b ? 'P' : 'E'])} ${esc(fmtFecha(m.fecha, { day: 'numeric', month: 'short', year: 'numeric' }))}</span><strong class="num">${a} – ${b}</strong></button>`; }).join('')}</div></div>`, { type: 'rival' });
+}
+
+/* ---------- rachas y logros ---------- */
+const RACHAS = {
+  gol: { ico: '⚽', l: 'Partidos seguidos haciendo goles', min: 2 },
+  gana: { ico: '🔥', l: 'Partidos seguidos ganando', min: 2 },
+  invicto: { ico: '🛡️', l: 'Partidos seguidos sin perder', min: 3 },
+  falta: { ico: '📅', l: 'Partidos seguidos sin faltar', min: 3 },
+};
+// Por jugador, cada racha: hoy (la que lleva) y mejor (la más larga). Si no fue a un partido solo se corta la de no faltar.
+function rachas() {
+  const out = {}; for (const p of S.players) out[p.id] = Object.fromEntries(Object.keys(RACHAS).map(k => [k, { hoy: 0, mejor: 0 }]));
+  for (const m of [...S.matches].sort(byFecha)) {
+    const a = +m.golesA || 0, b = +m.golesB || 0;
+    for (const [id, r] of Object.entries(out)) {
+      const fue = (m.equipoA || []).includes(id);
+      const sigue = (k, si) => { r[k].hoy = si ? r[k].hoy + 1 : 0; r[k].mejor = Math.max(r[k].mejor, r[k].hoy); };
+      sigue('falta', fue); if (!fue) continue;
+      sigue('gol', +m.goles?.[id] > 0); sigue('gana', a > b); sigue('invicto', a >= b);
+    }
+  }
+  return out;
+}
+const LOGROS = [
+  { ico: '👟', l: 'Partidos jugados', metas: [5, 10, 25, 50, 100], f: x => x.s.pj },
+  { ico: '⚽', l: 'Goles', metas: [5, 10, 25, 50, 100], f: x => x.s.g },
+  { ico: '🅰️', l: 'Asistencias', metas: [5, 10, 25, 50, 100], f: x => x.s.a },
+  { ico: '🏆', l: 'Partidos ganados', metas: [5, 10, 25, 50, 100], f: x => x.s.pg },
+  { ico: '🐱', l: 'Veces gato del partido', metas: [1, 3, 5, 10, 25], f: x => x.s.mvp },
+  { ico: '🎩', l: 'Partidos con 3 goles o más', metas: [1, 3, 5, 10], f: x => x.tripletas },
+  { ico: '🧤', l: 'Vallas invictas de arquero o defensa', metas: [1, 3, 5, 10, 25], f: x => x.vallas },
+  { ico: '🔥', l: 'Partidos seguidos haciendo goles', metas: [3, 5, 10], f: x => x.r.gol.mejor },
+  { ico: '📅', l: 'Partidos seguidos sin faltar', metas: [5, 10, 20, 40], f: x => x.r.falta.mejor },
+];
+function logros(id, s, r) {
+  const x = { s, r, tripletas: 0, vallas: 0 };
+  for (const m of S.matches) if ((m.equipoA || []).includes(id)) {
+    if (+m.goles?.[id] >= 3) x.tripletas++;
+    if (!(+m.golesB) && ['POR', 'DEF'].includes(posDe(m, id))) x.vallas++;
+  }
+  return LOGROS.map(L => { const v = L.f(x), i = L.metas.filter(n => v >= n).length; return { ...L, v, nivel: i, lograda: L.metas[i - 1], sigue: L.metas[i] }; });
+}
+// Lo mejor que está pasando ahora: una línea por racha, con quienes la llevan más larga.
+function vRachas() {
+  const rs = Object.entries(rachas()).filter(([id]) => pById(id));
+  const filas = Object.entries(RACHAS).map(([k, R]) => {
+    const n = Math.max(0, ...rs.map(([, r]) => r[k].hoy)); if (n < R.min) return '';
+    const ids = rs.filter(([, r]) => r[k].hoy === n).map(([id]) => id);
+    const quien = ids.length > 3 ? `${ids.slice(0, 3).map(pName).join(', ')} y ${ids.length - 3} más` : nombresFigura(ids);
+    return `<div class="it"><span>${R.ico} <span class="pname">${esc(quien)}</span><br><span class="muted small">${R.l}</span></span><span class="nota-res num">${n}</span></div>`;
+  }).join('');
+  return filas ? `<div class="sec-h"><h2>🔥 Rachas de ahora</h2></div><div class="lista">${filas}</div>` : '';
+}
+function vLogros(id, s) {
+  const r = rachas()[id], ls = logros(id, s, r), si = ls.filter(x => x.nivel), sigue = ls.filter(x => x.sigue && x.v > 0).sort((a, b) => b.v / b.sigue - a.v / a.sigue).slice(0, 2);
+  const act = Object.entries(RACHAS).filter(([k, R]) => r[k].hoy >= R.min).map(([k, R]) => `<li>${R.ico} ${R.l}: <strong class="num">${r[k].hoy}</strong>${r[k].hoy === r[k].mejor ? ' <span class="muted small">(su mejor racha)</span>' : ''}</li>`).join('');
+  if (!s.pj) return '';
+  return `${act ? `<div><div class="lbl2">Rachas de ahora</div><ul class="rachas">${act}</ul></div>` : ''}
+    <div><div class="lbl2">Logros</div>${si.length ? `<div class="logros">${si.map(x => `<div class="logro"><span class="l-ico">${x.ico}</span><b class="num">${x.lograda}</b><span>${x.l}</span></div>`).join('')}</div>` : '<p class="muted small" style="margin:4px 0 0">Todavía no consigue ninguno.</p>'}
+    ${sigue.length ? `<p class="muted small" style="margin:8px 0 0">Lo más cerca: ${sigue.map(x => `${x.ico} ${x.l.toLowerCase()}, lleva ${x.v} de ${x.sigue}`).join(' · ')}.</p>` : ''}</div>`;
+}
+
+/* ---------- ficha comparada ---------- */
+function compararSheet(a, b) {
+  const ps = [...S.players].sort((x, y) => (x.apodo || x.nombre).localeCompare(y.apodo || y.nombre));
+  const st = stats(), ra = rachas(), me = myPlayer();
+  if (!pById(b) || b === a) b = me && me.id !== a ? me.id : ps.filter(p => p.id !== a).sort((x, y) => st[y.id].pj - st[x.id].pj)[0]?.id;
+  if (!pById(a) || !b) { toast('Falta otro jugador para comparar.'); return; }
+  const A = st[a], B = st[b], por = (n, s) => s.pj ? +(n / s.pj).toFixed(1) : null, pct = s => s.pj ? Math.round(s.rend * 100) : null;
+  const ent = n => n ?? '–', filas = [
+    ['Nota', A.nota == null ? null : +A.nota.toFixed(1), B.nota == null ? null : +B.nota.toFixed(1), fmt1], ['Partidos jugados', A.pj, B.pj, ent], ['Rendimiento', pct(A), pct(B), n => n == null ? '–' : n + '%'], ['Puntos', A.pts, B.pts, ent],
+    ['Goles', A.g, B.g, ent], ['Goles por partido', por(A.g, A), por(B.g, B), fmt1], ['Asistencias', A.a, B.a, ent], ['Veces gato', A.mvp, B.mvp, ent],
+    ['Mejor racha con goles', ra[a].gol.mejor, ra[b].gol.mejor, ent], ['Mejor racha ganando', ra[a].gana.mejor, ra[b].gana.mejor, ent],
+  ];
+  const sel = (id, v, otro, txt) => `<select id="${id}" aria-label="${txt}">${ps.filter(p => p.id !== otro).map(p => `<option value="${esc(p.id)}" ${p.id === v ? 'selected' : ''}>${esc(p.apodo || p.nombre)}</option>`).join('')}</select>`;
+  const gana = (x, y) => x != null && (y == null || x > y) ? ' class="mejor"' : '';
+  const j = { n: 0, G: 0, E: 0, P: 0 };
+  for (const m of S.matches) if ((m.equipoA || []).includes(a) && (m.equipoA || []).includes(b)) { const x = +m.golesA || 0, y = +m.golesB || 0; j.n++; j[x > y ? 'G' : x < y ? 'P' : 'E']++; }
+  openSheet('<h2>Comparar</h2>', `
+    <table class="comparar num"><thead><tr><th>${sel('cmp-a', a, b, 'Primer jugador')}</th><th></th><th>${sel('cmp-b', b, a, 'Segundo jugador')}</th></tr></thead>
+    <tbody>${filas.map(([l, x, y, f]) => `<tr><td${gana(x, y)}>${f(x)}</td><th scope="row">${l}</th><td${gana(y, x)}>${f(y)}</td></tr>`).join('')}</tbody></table>
+    <p class="small" style="margin:0">${j.n ? `🤝 Juntos han jugado <strong>${j.n}</strong> partido${j.n === 1 ? '' : 's'}: ${j.G} ganado${j.G === 1 ? '' : 's'}, ${j.E} empatado${j.E === 1 ? '' : 's'} y ${j.P} perdido${j.P === 1 ? '' : 's'}.` : '🤝 Todavía no juegan juntos ningún partido.'}</p>
+    <p class="muted small" style="margin:0">En amarillo, el que va mejor en cada cosa. Cuenta todos los partidos cargados.</p>`, { type: 'comparar', a, b });
+}
+
+/* ---------- avisos al celular ---------- */
+// La suscripción la da el navegador; la base de datos la guarda junto al jugador y manda los avisos.
+const pushSirve = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+let pushSub = null, pushListo = false, pushGuardada = '';
+const llaveBytes = t => Uint8Array.from(atob(t.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const mismaLlave = sub => { const k = sub.options?.applicationServerKey; return !k || !S.pushClave || String(new Uint8Array(k)) === String(llaveBytes(S.pushClave)); };
+const pushOculto = () => { try { return localStorage.getItem('favoritos-sin-push') === '1'; } catch { return false; } };
+async function guardarSub(sub) {
+  const { endpoint, keys } = sub.toJSON(), quien = SES.jugador;
+  const r = await rpc('push_suscribir', { a: auth(), p_sub: { endpoint, p256dh: keys.p256dh, auth: keys.auth } });
+  if (r?.ok) pushGuardada = quien + '|' + endpoint;
+  return r;
+}
+// Al abrir la app: mira si este celular ya tiene avisos y los deja a nombre del jugador que está usando la app.
+async function revisarPush() {
+  if (!pushSirve() || !S.pushClave || !SES.jugador) return;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration(); if (!reg) return;
+    let sub = await reg.pushManager.getSubscription(); const antes = pushListo ? !!pushSub : null;
+    // solo cuenta como activado si usa nuestra llave y quedó guardado en la base
+    if (sub && (!mismaLlave(sub) || Notification.permission !== 'granted')) sub = null;
+    if (sub && SES.jugador && pushGuardada !== SES.jugador + '|' + sub.endpoint && !(await guardarSub(sub))?.ok) sub = null;
+    pushSub = sub; pushListo = true;
+    if (antes !== !!sub && S.pantalla === 'app') render();
+  } catch {}
+}
+async function activarPush() {
+  if (!myPlayer()) { quienEres(); return; }
+  if (await Notification.requestPermission() !== 'granted') { toast('El celular no dio permiso. Actívalo en los ajustes de notificaciones de la app.'); render(); return; }
+  try {
+    const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((_, no) => setTimeout(no, 10000))]);
+    let sub = await reg.pushManager.getSubscription();
+    if (sub && !mismaLlave(sub)) { await sub.unsubscribe(); sub = null; }
+    sub ||= await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: llaveBytes(S.pushClave) });
+    const r = await guardarSub(sub);
+    if (!r?.ok) { await sub.unsubscribe(); pushSub = null; manejarError(r?.error); return; }
+    pushSub = sub; pushListo = true; toast('Listo. Este celular va a recibir los avisos.');
+  } catch { toast('No se pudieron activar los avisos. Revisa tu señal e inténtalo de nuevo.'); }
+  if (sheetCtx?.type === 'cuenta') cuentaSheet();
+  render();
+}
+// Da de baja este celular en el navegador y en la base. Basta con que una de las dos resulte: si solo
+// resulta la del navegador, el próximo aviso rebota y la base lo borra sola.
+async function apagarPush() {
+  const sub = pushSub, a = auth(); pushSub = null; pushGuardada = '';
+  if (!sub) return true;
+  const [nav, base] = await Promise.all([sub.unsubscribe().catch(() => false), rpc('push_baja', { a, p_endpoint: sub.endpoint }).then(r => !!r?.ok, () => false)]);
+  if (!nav && !base) { pushSub = sub; return false; }
+  return true;
+}
+function bannerPush() {
+  if (!S.pushClave || !myPlayer() || !pushSirve() || !pushListo || pushSub || pushOculto() || Notification.permission === 'denied') return '';
+  return `<div class="note cta aviso"><span>🔔 <strong>Activa los avisos en este celular.</strong> Te avisamos cuando haya fecha, falten jugadores o toque poner notas.</span><span class="row"><button class="btn pri" data-act="push-on">Activar</button><button class="x-aviso" data-act="push-no" aria-label="Ocultar aviso">×</button></span></div>`;
+}
+function cuentaPush() {
+  if (!S.pushClave || !myPlayer()) return '';
+  const txt = !pushSirve() ? (esIOS() && !yaInstalada() ? 'En iPhone, primero agrega la app a tu pantalla de inicio y ábrela desde ahí.' : 'Este navegador no permite avisos. Prueba con Chrome o con la app instalada.')
+    : Notification.permission === 'denied' ? 'Están bloqueados en este celular. Permite las notificaciones de Los Favoritos en los ajustes y vuelve aquí.'
+    : pushSub ? 'Activados en este celular: fecha de la pichanga, cupos que faltan y notas por poner.' : 'Te avisamos cuando haya fecha, falten jugadores o toque poner notas.';
+  const btn = !pushSirve() || Notification.permission === 'denied' ? '' : pushSub ? '<button class="btn" data-act="push-off">Apagar avisos</button>' : '<button class="btn pri" data-act="push-on">Activar avisos</button>';
+  return `<div><div class="lbl2">Avisos al celular</div><p style="margin:4px 0 8px">${txt}</p>${btn}</div>`;
+}
+
 /* ---------- pantallas de entrada ---------- */
 function vConfigFalta() {
   return `<div class="puerta"><h2>Falta un paso</h2><p class="muted">La app todavía no está conectada a su base de datos. Hay que completar <strong>config.js</strong> con los datos de Supabase.</p></div>`;
@@ -220,6 +405,7 @@ function render() {
   if (S.sinRed) html += `<div class="note">Sin conexión. Lo que ves puede no estar al día.</div>`;
   html += bannerInstalar(false);
   html += vAvisos();
+  html += bannerPush();
   if (esAdmin() && respaldoViejo()) html += `<div class="note cta"><span><strong>Haz un respaldo.</strong> Pasó más de una semana desde el último. Guárdalo en un lugar privado (no en el grupo).</span><button class="btn pri" data-act="respaldo">Descargar</button></div>`;
   if (!me && S.players.length) html += `<div class="note cta"><span><strong>¿Quién eres?</strong> Elige tu jugador para anotarte, cargar partidos y poner notas.</span><button class="btn pri" data-act="quien">Elegir</button></div>`;
   html += ({ ranking: vRanking, partidos: vPartidos, plantel: vPlantel, proxima: vProxima }[S.view])();
@@ -390,6 +576,7 @@ function vRanking() {
   <div class="sec-h"><h2>Tabla</h2><div class="row">${sortBtns}</div></div>
   <div class="tbl-wrap"><table><thead><tr><th>#</th><th class="l">Jugador</th><th title="Partidos jugados">PJ</th><th title="Ganados-Empatados-Perdidos">G-E-P</th><th>Pts</th><th title="Puntos obtenidos sobre los posibles">Rend.</th><th>Goles</th><th>Asist.</th><th title="Promedio de las notas que le pusieron">Nota</th><th title="Veces que fue el de mejor nota del partido">Gatos</th><th class="l">Últimos 5</th></tr></thead><tbody>${rows}</tbody></table></div>
   <p class="muted small">Ganar vale 3 puntos y empatar 1. Las notas van del 1 al 10, las ponen los demás después de cada partido y nadie se pone nota a sí mismo.</p>
+  ${S.periodo ? '' : vRachas()}
   ${vGatos()}`;
 }
 function emptyPlayers() {
@@ -403,8 +590,10 @@ function vPartidos() {
   const head = `<div class="sec-h"><h2>Partidos</h2>${S.players.length ? `<button class="btn pri" data-act="new-match">Cargar resultado</button>` : ''}</div>`;
   if (!S.players.length) return head + emptyPlayers();
   if (!S.matches.length) return head + `<div class="note empty"><h3>Sin partidos cargados</h3><p>Después de cada partido, carga el marcador contra el rival, quiénes jugaron y quién hizo los goles. La tabla se arma sola.</p></div>`;
+  const vistas = `<div class="row"><button class="chip" data-vpart="" aria-pressed="${!S.verRivales}">Por fecha</button><button class="chip" data-vpart="1" aria-pressed="${S.verRivales}">Contra cada rival</button></div>`;
+  if (S.verRivales) return head + vistas + vRivales();
   const ms = [...S.matches].sort(byFecha).reverse();
-  return head + `<div class="matches">${ms.map(m => { const a = +m.golesA || 0, b = +m.golesB || 0; return `<button class="match" data-match="${esc(m.id)}">
+  return head + vistas + `<div class="matches">${ms.map(m => { const a = +m.golesA || 0, b = +m.golesB || 0; return `<button class="match" data-match="${esc(m.id)}">
     <div class="row spread small muted"><span>${esc(fmtFecha(m.fecha, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }))}</span><span>${esc(m.lugar || '')}</span></div>
     <div class="score"><span class="t">${NOSOTROS}</span><span class="n num"><span class="${a > b ? 'win' : ''}">${a}</span> – <span class="${b > a ? 'win' : ''}">${b}</span></span><span class="t b">${esc(rivalDe(m))}</span></div>
     <div class="scorers">${scorersLine(m)}${(f => f.length ? ` · 🐱 Gato: ${esc(nombresFigura(f))}` : '')(figuras(m).ids)}</div></button>`; }).join('')}</div>`;
@@ -596,6 +785,7 @@ function cuentaSheet() {
           <div class="row"><button class="btn" data-act="registro">${S.registroAbierto ? 'Cerrar registro' : 'Abrir registro'}</button><button class="btn" data-act="salir-admin">Salir del modo administrador</button></div>
           <p class="hint">Cuando termines, sal del modo administrador: mientras esté activo, tu clave queda guardada en este celular.</p>`
         : `<form id="f-admin" class="row" style="margin-top:6px"><div class="field"><label for="adm-in">Clave de administrador</label><input id="adm-in" type="password" autocomplete="current-password" required></div><button class="btn" type="submit" style="align-self:flex-end">Activar</button></form>`}</div>
+      ${cuentaPush()}
       ${instalada ? '' : `<div><div class="lbl2">Instalar en tu celular</div>
         ${instalarEvt ? `<p style="margin:4px 0 8px">Agrega Los Favoritos a tu pantalla de inicio como una app.</p><button class="btn pri" data-act="instalar">Instalar app</button>`
         : ios ? `<p style="margin:4px 0 0">En <strong>Safari</strong>, toca el botón Compartir (el cuadrado con flecha) y elige <strong>Agregar a inicio</strong>.</p>`
@@ -718,6 +908,8 @@ function playerSheet(id) {
      <div><div class="v">${s.pj ? (s.g / s.pj).toFixed(1).replace('.', ',') : '–'}</div><div class="k">Goles/PJ</div></div>
     </div>
     ${(c => Object.keys(c).length ? `<p class="small muted" style="margin:0">Puestos jugados: ${Object.entries(c).sort((x, y) => y[1] - x[1]).map(([k, n]) => `${POS_ICO[k]} ${POS[k]} ${n}`).join(' · ')}</p>` : '')(S.matches.reduce((c, m) => { if ((m.equipoA || []).includes(id) || (m.equipoB || []).includes(id)) { const k = posDe(m, id); if (k) c[k] = (c[k] || 0) + 1; } return c; }, {}))}
+    ${S.players.length > 1 ? `<button class="btn full" data-act="comparar" data-id="${esc(id)}">Comparar con otro jugador</button>` : ''}
+    ${vLogros(id, s)}
     <div><div class="lbl2">Últimos partidos</div>${rows || '<p class="muted">Todavía no juega ningún partido cargado.</p>'}</div>
     ${puedeEditar ? `<div class="row"><button class="btn" data-act="edit-player" data-id="${esc(id)}">Editar datos${esAdmin() ? ' o PIN' : ''}</button></div>` : ''}`, { type: 'pview', id });
 }
@@ -745,7 +937,7 @@ function renderMatchForm() {
   $('#mf').innerHTML = `<div class="stack">
    <div class="row"><div class="field"><label for="mf-fecha">Fecha</label><input id="mf-fecha" type="date" value="${esc(d.fecha)}"></div>
     <div class="field"><label for="mf-lugar">Cancha</label><input id="mf-lugar" maxlength="50" value="${esc(d.lugar)}" placeholder="Ej: Club Ñuñoa, cancha 3"></div></div>
-   <div class="field"><label for="mf-rival">Rival</label><input id="mf-rival" maxlength="40" value="${esc(d.rival)}" placeholder="Nombre del otro equipo (opcional)"></div>
+   <div class="field"><label for="mf-rival">Rival</label><input id="mf-rival" maxlength="40" list="mf-rivales" autocomplete="off" value="${esc(d.rival)}" placeholder="Nombre del otro equipo (opcional)"><datalist id="mf-rivales">${rivales().filter(r => r.k).map(r => `<option value="${esc(r.nombre)}"></option>`).join('')}</datalist></div>
    <div class="bigscore"><div class="side"><span>${NOSOTROS}</span><input id="mf-ga" class="num" type="number" min="0" max="99" inputmode="numeric" value="${d.golesA}" aria-label="Goles nuestros"></div>
     <span class="muted" style="font-family:var(--f-display);font-size:32px">–</span>
     <div class="side"><span>${esc(d.rival || 'Rival')}</span><input id="mf-gb" class="num" type="number" min="0" max="99" inputmode="numeric" value="${d.golesB}" aria-label="Goles del rival"></div></div>
@@ -848,6 +1040,7 @@ function proxForm() {
   openSheet(`<h2>Próxima pichanga</h2>`, `<form id="f-prox" class="stack">
    <div class="row"><div class="field"><label for="px-fecha">Fecha</label><input id="px-fecha" type="date" value="${esc(pr.fecha || '')}"></div>
     <div class="field"><label for="px-hora">Hora</label><input id="px-hora" type="time" value="${esc(pr.hora || '')}"></div></div>
+   <div class="row"><button type="button" class="chip" data-dia="0">Hoy</button><button type="button" class="chip" data-dia="1">Mañana</button></div>
    <div class="row"><div class="field"><label for="px-lugar">Cancha</label><input id="px-lugar" maxlength="50" value="${esc(pr.lugar || '')}"></div>
     <div class="field"><label for="px-cupos">Cupos</label><input id="px-cupos" type="number" min="0" max="40" inputmode="numeric" value="${esc(pr.cupos || '')}" placeholder="Ej: 10"></div></div>
    <div class="row" style="justify-content:flex-end"><button class="btn pri" type="submit">Guardar</button></div></form>`, { type: 'prox' });
@@ -890,6 +1083,9 @@ document.addEventListener('click', async e => {
   if (ds.aviso) { try { localStorage.setItem('favoritos-aviso-' + ds.aviso, '1'); } catch {} render(); return; }
   if (ds.fmt) { const f = alin()?.formacion || formElegida; if (f[0] !== ds.fmt) cambiarFormacion(Object.keys(FORMACIONES).find(k => k[0] === ds.fmt)); return; }
   if (ds.form) { if (ds.form !== (alin()?.formacion || formElegida)) cambiarFormacion(ds.form); return; }
+  if (ds.vpart !== undefined) { S.verRivales = !!ds.vpart; render(); return; }
+  if (ds.rival !== undefined) { rivalSheet(ds.rival); return; }
+  if (ds.dia) { const d = new Date(); d.setDate(d.getDate() + +ds.dia); $('#px-fecha').value = ymd(d); return; }
   if (ds.elegir) { pedirPin(ds.elegir); return; }
   if (ds.voy) { if (!necesitaJugador()) return; const on = t.getAttribute('aria-pressed') === 'true'; once(() => accion('anotar', { p_player: ds.voy, p_voy: !on })); return; }
   if (ds.asig !== undefined && draft) {
@@ -939,6 +1135,10 @@ document.addEventListener('click', async e => {
     case 'usar-equipos': { const al = alin(); if (al && necesitaJugador()) matchForm(null, { A: [...titulares(al), ...suplentes(al)], pos: posAlin(al) }); } break;
     case 'alin-borrar': if (necesitaJugador()) { if (armedDel !== t) { arm(t, '¿Borrar? Toca otra vez'); return; } disarm(); guardarAlin(null, 'Alineación borrada'); } break;
     case 'actualizar': location.reload(); break;
+    case 'comparar': compararSheet(ds.id); break;
+    case 'push-on': once(activarPush); break;
+    case 'push-off': once(async () => { if (!await apagarPush()) { toast('No se pudieron apagar. Revisa tu señal e inténtalo de nuevo.'); return; } try { localStorage.setItem('favoritos-sin-push', '1'); } catch {} toast('Avisos apagados en este celular'); cuentaSheet(); render(); }); break;
+    case 'push-no': try { localStorage.setItem('favoritos-sin-push', '1'); } catch {} render(); break;
     case 'compartir-pelea': compartirPelea(); break;
     case 'limpiar':
       if (!necesitaJugador()) return;
@@ -946,7 +1146,7 @@ document.addEventListener('click', async e => {
       disarm(); once(() => accion('vaciar_anotados', {}, 'Lista vaciada')); break;
     case 'salir-jugador': olvidarJugador(); closeSheet(); render(); quienEres(); break;
     case 'salir-admin': delete SES.admin; guardarSes(); closeSheet(); toast('Saliste del modo administrador'); render(); break;
-    case 'salir-grupo': SES = {}; guardarSes(); closeSheet(); S.pantalla = 'grupo'; render(); break;
+    case 'salir-grupo': apagarPush(); SES = {}; guardarSes(); closeSheet(); S.pantalla = 'grupo'; render(); break;
     case 'instalar': if (instalarEvt) {
       const ev = instalarEvt; instalarEvt = null; bannerOculto = true; closeSheet(); refrescarBanner();
       ev.prompt(); ev.userChoice.then(c => { if (c.outcome === 'accepted') recienInstalada = true; }).catch(() => {});
@@ -954,7 +1154,11 @@ document.addEventListener('click', async e => {
     case 'no-instalar': sinBanner = true; try { localStorage.setItem('favoritos-sin-banner', '1'); } catch {} refrescarBanner(); break;
   }
 });
-document.addEventListener('change', e => { if (e.target.id === 'periodo') { S.periodo = e.target.value; render(); } });
+document.addEventListener('change', e => {
+  if (e.target.id === 'cmp-a') { compararSheet(e.target.value, sheetCtx.b); return; }
+  if (e.target.id === 'cmp-b') { compararSheet(sheetCtx.a, e.target.value); return; }
+  if (e.target.id === 'periodo') { S.periodo = e.target.value; render(); }
+});
 document.addEventListener('input', e => {
   if (!draft) return;
   if (e.target.dataset?.pos) { draft.pos[e.target.dataset.pos] = e.target.value; return; }
@@ -1054,7 +1258,10 @@ function refrescarBanner() {
 }
 window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); instalarEvt = e; refrescarBanner(); });
 window.addEventListener('appinstalled', () => { instalarEvt = null; recienInstalada = true; refrescarBanner(); });
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch(() => {});
+  navigator.serviceWorker.addEventListener('message', e => { if (VISTAS.includes(e.data?.ver)) { S.view = e.data.ver; closeSheet(); if (S.pantalla === 'app') { render(); refrescar(); } } }); // tocó un aviso con la app abierta
+}
 // Avisa cuando hay una versión publicada más nueva que la que está corriendo.
 let hayNueva = false;
 async function revisarVersion() {
@@ -1071,6 +1278,9 @@ async function boot() {
   const v = document.getElementById('version'); if (v) v.textContent = '· Versión ' + VERSION.slice(1);
   revisarVersion();
   try { const v = localStorage.getItem('favoritos-vista'); if (VISTAS.includes(v)) S.view = v; } catch {}
+  const ver = new URLSearchParams(location.search).get('ver'); // abrió desde un aviso
+  if (VISTAS.includes(ver)) S.view = ver;
+  if (ver) history.replaceState(null, '', '/');
   if (CONFIG.supabaseUrl.includes('TU-PROYECTO')) { S.pantalla = 'config'; render(); return; }
   if (SES.grupo) {
     S.pantalla = 'cargando'; render(); await refrescar();

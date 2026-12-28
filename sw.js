@@ -1,5 +1,5 @@
 // Guarda los archivos de la app para que abra rápido. Los datos siempre vienen de Supabase.
-const CACHE = 'favoritos-v19';
+const CACHE = 'favoritos-v20';
 const SHELL = ['/', '/app.css', '/app.js', '/config.js', '/manifest.webmanifest', '/icons/icon-192.png'];
 
 self.addEventListener('install', e => {
@@ -24,4 +24,20 @@ self.addEventListener('fetch', e => {
       })
       .catch(() => caches.match(e.request).then(r => r || (e.request.mode === 'navigate' ? caches.match('/') : Response.error())))
   );
+});
+
+// Avisos al celular: mostrar el que llega y, al tocarlo, abrir la app en la sección que corresponde.
+self.addEventListener('push', e => {
+  let d = {}; try { d = e.data.json(); } catch {}
+  e.waitUntil(self.registration.showNotification(d.titulo || 'Los Favoritos', {
+    body: d.cuerpo || '', tag: d.tag || 'favoritos', renotify: true, icon: '/icons/icon-192.png', lang: 'es-CL', data: { ver: d.ver || '' },
+  }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const ver = e.notification.data?.ver || '';
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(cs => {
+    if (cs[0]) { cs[0].postMessage({ ver }); return cs[0].focus(); }
+    return self.clients.openWindow('/' + (ver ? '?ver=' + encodeURIComponent(ver) : ''));
+  }));
 });

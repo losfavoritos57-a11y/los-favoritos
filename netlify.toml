@@ -2,6 +2,7 @@
 [build]
   command = "rm -rf dist && mkdir dist && cp -r index.html app.js app.css config.js sw.js manifest.webmanifest version.json icons dist/"
   publish = "dist"
+  functions = "netlify/functions"
 
 [[headers]]
   for = "/sw.js"
