@@ -1,8 +1,8 @@
 import { CONFIG } from './config.js';
+import { ic } from './icons.js';
 
-const VERSION = 'v20'; // subirla junto con CACHE en sw.js y version.json en cada publicación
+const VERSION = 'v21'; // subirla junto con CACHE en sw.js y version.json en cada publicación
 const POS = { POR: 'Arquero', DEF: 'Defensa', MED: 'Volante', DEL: 'Delantero' };
-const POS_ICO = { POR: '🧤', DEF: '🛡️', MED: '⚙️', DEL: '⚽' };
 const POS_CORTO = { POR: 'Arq', DEF: 'Def', MED: 'Vol', DEL: 'Del' };
 const NOSOTROS = 'Los Favoritos';
 const rivalDe = m => m.rival || 'Rival';
@@ -108,6 +108,12 @@ const fmt1 = n => n == null ? '–' : n.toFixed(1).replace('.', ',');
 let toastT;
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 3600); }
 
+// La camiseta con el número: así se reconoce a cada jugador en toda la app. Amarilla la tuya, gris la de un parche.
+const polera = (p, txt) => `<span class="polera${p?.id && p.id === SES.jugador ? ' yo' : p?.parche ? ' parche' : ''}">${ic('plantel')}<b class="num">${esc(txt ?? p?.numero ?? '')}</b></span>`;
+// Explicación larga, plegada. Lo que se abre sigue abierto cuando la pantalla se actualiza sola.
+const mas = (k, titulo, html) => `<details class="mas" data-mas="${k}"><summary>${titulo}${ic('abajo')}</summary><p>${html}</p></details>`;
+const plural = (n, uno, muchos = uno + 's') => `${n} ${n === 1 ? uno : muchos}`;
+
 /* ---------- estadísticas ---------- */
 const byFecha = (a, b) => (a.fecha || '').localeCompare(b.fecha || '') || (a.creado || 0) - (b.creado || 0);
 function jugo(mid, id) { const m = S.matches.find(x => x.id === mid); return !!m && ((m.equipoA || []).includes(id) || (m.equipoB || []).includes(id)); }
@@ -200,30 +206,30 @@ function rivales() {
 const balance = r => r.pg > r.pp ? 'Vamos arriba' : r.pg < r.pp ? 'Van arriba ellos' : 'Vamos parejos';
 const golesTxt = n => `${n} gol${n === 1 ? '' : 'es'}`;
 function vRivales() {
-  return `<div class="lista">${rivales().map(r => `<button class="it" data-rival="${esc(r.k)}"><span><span class="pname">${esc(r.nombre)}</span><br><span class="muted small num">${r.ms.length} partido${r.ms.length === 1 ? '' : 's'} · ${r.pg} ganado${r.pg === 1 ? '' : 's'}, ${r.pe} empatado${r.pe === 1 ? '' : 's'}, ${r.pp} perdido${r.pp === 1 ? '' : 's'}</span></span>${forma(r.forma.slice(-5))}</button>`).join('')}</div>
-    <p class="muted small">Toca un rival para ver el historial completo. Los partidos se juntan por el nombre del rival: si uno quedó escrito distinto, corrígelo en "Editar partido".</p>`;
+  return `<div class="lista">${rivales().map(r => `<button class="it" data-rival="${esc(r.k)}"><span><span class="pname">${esc(r.nombre)}</span><br><span class="muted small num">${plural(r.ms.length, 'partido')}: ${plural(r.pg, 'ganado')}, ${plural(r.pe, 'empatado')}, ${plural(r.pp, 'perdido')}</span></span>${forma(r.forma.slice(-5))}</button>`).join('')}</div>
+    ${mas('rivales', '¿Falta un partido en un rival?', 'Los partidos se juntan por el nombre del rival. Si uno quedó escrito distinto, corrígelo con "Editar partido".')}`;
 }
 function rivalSheet(k) {
   const r = rivales().find(x => x.k === k); if (!r) return;
   const g = {}; for (const m of r.ms) for (const [id, n] of Object.entries(m.goles || {})) if (pById(id) && +n > 0) g[id] = (g[id] || 0) + +n;
   const gol = Object.entries(g).sort((a, b) => b[1] - a[1]), tope = gol.filter(x => x[1] === gol[0][1]).map(x => x[0]);
-  openSheet(`<h2>vs ${esc(r.nombre)}</h2><div class="small" style="opacity:.85">${balance(r)}</div>`, `
-    <div class="statgrid num" style="grid-template-columns:1fr 1fr">
+  openSheet(`<h2>vs ${esc(r.nombre)}</h2><div class="small">${balance(r)}</div>`, `
+    <div class="statgrid num">
       <div><div class="v">${r.ms.length}</div><div class="k">Jugados</div></div>
-      <div><div class="v">${r.pg}-${r.pe}-${r.pp}</div><div class="k">G-E-P</div></div>
+      <div><div class="v">${r.pg}-${r.pe}-${r.pp}</div><div class="k">Gan-Emp-Per</div></div>
       <div><div class="v">${r.gf}</div><div class="k">Goles nuestros</div></div>
       <div><div class="v">${r.gc}</div><div class="k">Goles de ellos</div></div>
     </div>
-    ${gol.length ? `<p style="margin:0">⚽ Quien más les ha hecho: <strong>${esc(nombresFigura(tope))}</strong>, ${golesTxt(gol[0][1])}${tope.length > 1 ? ' cada uno' : ''}.</p>` : ''}
+    ${gol.length ? `<p style="margin:0">Quien más les ha hecho: <strong>${esc(nombresFigura(tope))}</strong>, ${golesTxt(gol[0][1])}${tope.length > 1 ? ' cada uno' : ''}.</p>` : ''}
     <div><div class="lbl2" style="margin-bottom:6px">Todos los partidos</div><div class="lista">${[...r.ms].reverse().map(m => { const a = +m.golesA || 0, b = +m.golesB || 0; return `<button class="it" data-match="${esc(m.id)}"><span>${forma([a > b ? 'G' : a < b ? 'P' : 'E'])} ${esc(fmtFecha(m.fecha, { day: 'numeric', month: 'short', year: 'numeric' }))}</span><strong class="num">${a} – ${b}</strong></button>`; }).join('')}</div></div>`, { type: 'rival' });
 }
 
 /* ---------- rachas y logros ---------- */
 const RACHAS = {
-  gol: { ico: '⚽', l: 'Partidos seguidos haciendo goles', min: 2 },
-  gana: { ico: '🔥', l: 'Partidos seguidos ganando', min: 2 },
-  invicto: { ico: '🛡️', l: 'Partidos seguidos sin perder', min: 3 },
-  falta: { ico: '📅', l: 'Partidos seguidos sin faltar', min: 3 },
+  gol: { ico: 'partidos', l: 'Partidos seguidos haciendo goles', min: 2 },
+  gana: { ico: 'fuego', l: 'Partidos seguidos ganando', min: 2 },
+  invicto: { ico: 'escudo', l: 'Partidos seguidos sin perder', min: 3 },
+  falta: { ico: 'calendario', l: 'Partidos seguidos sin faltar', min: 3 },
 };
 // Por jugador, cada racha: hoy (la que lleva) y mejor (la más larga). Si no fue a un partido solo se corta la de no faltar.
 function rachas() {
@@ -240,15 +246,15 @@ function rachas() {
   return out;
 }
 const LOGROS = [
-  { ico: '👟', l: 'Partidos jugados', metas: [5, 10, 25, 50, 100], f: x => x.s.pj },
-  { ico: '⚽', l: 'Goles', metas: [5, 10, 25, 50, 100], f: x => x.s.g },
-  { ico: '🅰️', l: 'Asistencias', metas: [5, 10, 25, 50, 100], f: x => x.s.a },
-  { ico: '🏆', l: 'Partidos ganados', metas: [5, 10, 25, 50, 100], f: x => x.s.pg },
-  { ico: '🐱', l: 'Veces gato del partido', metas: [1, 3, 5, 10, 25], f: x => x.s.mvp },
-  { ico: '🎩', l: 'Partidos con 3 goles o más', metas: [1, 3, 5, 10], f: x => x.tripletas },
-  { ico: '🧤', l: 'Vallas invictas de arquero o defensa', metas: [1, 3, 5, 10, 25], f: x => x.vallas },
-  { ico: '🔥', l: 'Partidos seguidos haciendo goles', metas: [3, 5, 10], f: x => x.r.gol.mejor },
-  { ico: '📅', l: 'Partidos seguidos sin faltar', metas: [5, 10, 20, 40], f: x => x.r.falta.mejor },
+  { ico: 'plantel', l: 'Partidos jugados', metas: [5, 10, 25, 50, 100], f: x => x.s.pj },
+  { ico: 'partidos', l: 'Goles', metas: [5, 10, 25, 50, 100], f: x => x.s.g },
+  { ico: 'pase', l: 'Asistencias', metas: [5, 10, 25, 50, 100], f: x => x.s.a },
+  { ico: 'copa', l: 'Partidos ganados', metas: [5, 10, 25, 50, 100], f: x => x.s.pg },
+  { ico: 'gato', l: 'Veces gato del partido', metas: [1, 3, 5, 10, 25], f: x => x.s.mvp },
+  { ico: 'estrella', l: 'Partidos con 3 goles o más', metas: [1, 3, 5, 10], f: x => x.tripletas },
+  { ico: 'mano', l: 'Vallas invictas de arquero o defensa', metas: [1, 3, 5, 10, 25], f: x => x.vallas },
+  { ico: 'fuego', l: 'Partidos seguidos haciendo goles', metas: [3, 5, 10], f: x => x.r.gol.mejor },
+  { ico: 'calendario', l: 'Partidos seguidos sin faltar', metas: [5, 10, 20, 40], f: x => x.r.falta.mejor },
 ];
 function logros(id, s, r) {
   const x = { s, r, tripletas: 0, vallas: 0 };
@@ -265,17 +271,17 @@ function vRachas() {
     const n = Math.max(0, ...rs.map(([, r]) => r[k].hoy)); if (n < R.min) return '';
     const ids = rs.filter(([, r]) => r[k].hoy === n).map(([id]) => id);
     const quien = ids.length > 3 ? `${ids.slice(0, 3).map(pName).join(', ')} y ${ids.length - 3} más` : nombresFigura(ids);
-    return `<div class="it"><span>${R.ico} <span class="pname">${esc(quien)}</span><br><span class="muted small">${R.l}</span></span><span class="nota-res num">${n}</span></div>`;
+    return `<div class="it"><span class="con-ic">${ic(R.ico)}<span><span class="pname">${esc(quien)}</span><br><span class="muted small">${R.l}</span></span></span><span class="nota-res num">${n}</span></div>`;
   }).join('');
-  return filas ? `<div class="sec-h"><h2>🔥 Rachas de ahora</h2></div><div class="lista">${filas}</div>` : '';
+  return filas ? `<div class="sec-h"><h2>Rachas de ahora</h2></div><div class="lista">${filas}</div>` : '';
 }
 function vLogros(id, s) {
   const r = rachas()[id], ls = logros(id, s, r), si = ls.filter(x => x.nivel), sigue = ls.filter(x => x.sigue && x.v > 0).sort((a, b) => b.v / b.sigue - a.v / a.sigue).slice(0, 2);
-  const act = Object.entries(RACHAS).filter(([k, R]) => r[k].hoy >= R.min).map(([k, R]) => `<li>${R.ico} ${R.l}: <strong class="num">${r[k].hoy}</strong>${r[k].hoy === r[k].mejor ? ' <span class="muted small">(su mejor racha)</span>' : ''}</li>`).join('');
+  const act = Object.entries(RACHAS).filter(([k, R]) => r[k].hoy >= R.min).map(([k, R]) => `<li>${ic(R.ico)}<span>${R.l}${r[k].hoy === r[k].mejor ? ' <span class="muted small">(su mejor racha)</span>' : ''}</span><strong class="num">${r[k].hoy}</strong></li>`).join('');
   if (!s.pj) return '';
   return `${act ? `<div><div class="lbl2">Rachas de ahora</div><ul class="rachas">${act}</ul></div>` : ''}
-    <div><div class="lbl2">Logros</div>${si.length ? `<div class="logros">${si.map(x => `<div class="logro"><span class="l-ico">${x.ico}</span><b class="num">${x.lograda}</b><span>${x.l}</span></div>`).join('')}</div>` : '<p class="muted small" style="margin:4px 0 0">Todavía no consigue ninguno.</p>'}
-    ${sigue.length ? `<p class="muted small" style="margin:8px 0 0">Lo más cerca: ${sigue.map(x => `${x.ico} ${x.l.toLowerCase()}, lleva ${x.v} de ${x.sigue}`).join(' · ')}.</p>` : ''}</div>`;
+    <div><div class="lbl2">Logros</div>${si.length ? `<div class="logros">${si.map(x => `<div class="logro"><span class="medalla">${ic(x.ico)}<b class="num">${x.lograda}</b></span><span>${x.l}</span></div>`).join('')}</div>` : '<p class="muted small" style="margin:4px 0 0">Todavía no consigue ninguno.</p>'}
+    ${sigue.length ? `<p class="muted small" style="margin:16px 0 0">Lo más cerca: ${sigue.map(x => `${x.l.toLowerCase()} (lleva ${x.v} de ${x.sigue})`).join(' y ')}.</p>` : ''}</div>`;
 }
 
 /* ---------- ficha comparada ---------- */
@@ -297,8 +303,8 @@ function compararSheet(a, b) {
   openSheet('<h2>Comparar</h2>', `
     <table class="comparar num"><thead><tr><th>${sel('cmp-a', a, b, 'Primer jugador')}</th><th></th><th>${sel('cmp-b', b, a, 'Segundo jugador')}</th></tr></thead>
     <tbody>${filas.map(([l, x, y, f]) => `<tr><td${gana(x, y)}>${f(x)}</td><th scope="row">${l}</th><td${gana(y, x)}>${f(y)}</td></tr>`).join('')}</tbody></table>
-    <p class="small" style="margin:0">${j.n ? `🤝 Juntos han jugado <strong>${j.n}</strong> partido${j.n === 1 ? '' : 's'}: ${j.G} ganado${j.G === 1 ? '' : 's'}, ${j.E} empatado${j.E === 1 ? '' : 's'} y ${j.P} perdido${j.P === 1 ? '' : 's'}.` : '🤝 Todavía no juegan juntos ningún partido.'}</p>
-    <p class="muted small" style="margin:0">En amarillo, el que va mejor en cada cosa. Cuenta todos los partidos cargados.</p>`, { type: 'comparar', a, b });
+    <p class="small" style="margin:0">${j.n ? `Juntos han jugado <strong>${j.n}</strong> partido${j.n === 1 ? '' : 's'}: ${j.G} ganado${j.G === 1 ? '' : 's'}, ${j.E} empatado${j.E === 1 ? '' : 's'} y ${j.P} perdido${j.P === 1 ? '' : 's'}.` : 'Todavía no juegan juntos ningún partido.'}</p>
+    <p class="muted small" style="margin:0">En verde, el que va mejor en cada cosa. Cuenta todos los partidos cargados.</p>`, { type: 'comparar', a, b });
 }
 
 /* ---------- avisos al celular ---------- */
@@ -353,7 +359,7 @@ async function apagarPush() {
 }
 function bannerPush() {
   if (!S.pushClave || !myPlayer() || !pushSirve() || !pushListo || pushSub || pushOculto() || Notification.permission === 'denied') return '';
-  return `<div class="note cta aviso"><span>🔔 <strong>Activa los avisos en este celular.</strong> Te avisamos cuando haya fecha, falten jugadores o toque poner notas.</span><span class="row"><button class="btn pri" data-act="push-on">Activar</button><button class="x-aviso" data-act="push-no" aria-label="Ocultar aviso">×</button></span></div>`;
+  return `<div class="note cta aviso"><span class="con-ic"><strong>Activa los avisos</strong> Fecha nueva, cupos que faltan y notas por poner.</span><span class="row"><button class="btn pri" data-act="push-on">Activar</button><button class="x-aviso" data-act="push-no" aria-label="Ocultar aviso">${ic('x')}</button></span></div>`;
 }
 function cuentaPush() {
   if (!S.pushClave || !myPlayer()) return '';
@@ -388,7 +394,7 @@ function render() {
   if (arrastre?.fantasma && !arrastre.solto) return;
   const enApp = S.pantalla === 'app';
   $('#nav').hidden = !enApp; $('#prox-band').hidden = !enApp; $('#btn-cuenta').hidden = !enApp;
-  const main = $('#main');
+  const main = $('#main'); document.body.classList.toggle('en-app', enApp);
   if (S.pantalla === 'config') { main.innerHTML = vConfigFalta(); return; }
   if (S.pantalla === 'setup') { main.innerHTML = vSetup(); return; }
   if (S.pantalla === 'grupo') { main.innerHTML = vGrupo(); return; }
@@ -398,29 +404,34 @@ function render() {
 
   document.querySelectorAll('.tab').forEach(t => t.setAttribute('aria-selected', String(t.dataset.v === S.view)));
   const me = myPlayer();
-  $('#btn-cuenta').textContent = (me ? (me.apodo || me.nombre) : 'Entrar como jugador') + (esAdmin() ? ' · admin' : '');
+  $('#btn-cuenta').innerHTML = `${ic('plantel')}<span>${esc(me ? (me.apodo || me.nombre) : 'Entrar')}${esAdmin() ? ' (admin)' : ''}</span>`;
   renderBand();
   let html = '';
   if (hayNueva) html += `<div class="note cta nueva"><span><strong>Hay una versión nueva de la app.</strong></span><button class="btn pri" data-act="actualizar">Toca aquí para actualizar</button></div>`;
   if (S.sinRed) html += `<div class="note">Sin conexión. Lo que ves puede no estar al día.</div>`;
   html += bannerInstalar(false);
   html += vAvisos();
-  html += bannerPush();
   if (esAdmin() && respaldoViejo()) html += `<div class="note cta"><span><strong>Haz un respaldo.</strong> Pasó más de una semana desde el último. Guárdalo en un lugar privado (no en el grupo).</span><button class="btn pri" data-act="respaldo">Descargar</button></div>`;
   if (!me && S.players.length) html += `<div class="note cta"><span><strong>¿Quién eres?</strong> Elige tu jugador para anotarte, cargar partidos y poner notas.</span><button class="btn pri" data-act="quien">Elegir</button></div>`;
   html += ({ ranking: vRanking, partidos: vPartidos, plantel: vPlantel, proxima: vProxima }[S.view])();
   const scrollTabla = $('.tbl-wrap')?.scrollLeft || 0; // que la actualización automática no mueva la tabla
+  const abiertos = [...main.querySelectorAll('.mas[open]')].map(x => x.dataset.mas);
   main.innerHTML = html;
+  main.querySelectorAll('.mas').forEach(x => x.open = abiertos.includes(x.dataset.mas));
   const tw = $('.tbl-wrap'); if (tw) tw.scrollLeft = scrollTabla;
 }
 function renderBand() {
   const pr = S.proxima, n = S.anotados.length, el = $('#prox-band');
-  if (!pr || !pr.fecha) { el.innerHTML = `<div class="lbl">Próxima pichanga</div><div class="val">Sin fecha todavía</div><div class="sub">${n ? `${n} anotados` : 'Pónganla en la pestaña Próxima'}</div>`; return; }
-  el.innerHTML = `<div class="lbl">Próxima pichanga</div><div class="val">${esc(fmtFecha(pr.fecha, { weekday: 'long', day: 'numeric', month: 'long' }))}${pr.hora ? ' · ' + esc(pr.hora) : ''}</div><div class="sub">${esc(pr.lugar || 'Cancha por definir')} · <span class="num">${n}${pr.cupos ? '/' + esc(pr.cupos) : ''}</span> anotados</div>`;
+  if (!pr || !pr.fecha) { el.innerHTML = `<span class="dia">${ic('calendario')}</span><span><span class="val">Sin fecha todavía</span><br><span class="sub">${n ? plural(n, 'anotado') : 'Toca aquí para ponerla'}</span></span>`; return; }
+  const m = new Date(); m.setDate(m.getDate() + 1);
+  const cuando = pr.fecha === today() ? 'Hoy' : pr.fecha === ymd(m) ? 'Mañana' : fmtFecha(pr.fecha, { weekday: 'long' });
+  el.innerHTML = `<span class="dia num"><b>${+pr.fecha.slice(8)}</b><span>${esc(fmtFecha(pr.fecha, { month: 'short' }))}</span></span>
+    <span><span class="val num">${esc(cuando)}${pr.hora ? ' a las ' + esc(pr.hora) : ''}</span><br><span class="sub">${esc(pr.lugar || 'Cancha por definir')}</span></span>
+    <span class="van num"><b>${n}${pr.cupos ? '/' + esc(pr.cupos) : ''}</b><span>anotados</span></span>`;
 }
-const posTag = p => (p.posicion ? `<span class="ptag">${esc(p.posicion)}</span>` : '') + parcheTag(p);
-const parcheTag = p => p.parche ? '<span class="ptag parche">PARCHE</span>' : '';
-const meTag = p => p.id === SES.jugador ? `<span class="me-tag">TÚ</span>` : '';
+const posTag = p => (p.posicion ? `<span class="ptag">${esc(POS_CORTO[p.posicion] || p.posicion)}</span>` : '') + parcheTag(p);
+const parcheTag = p => p.parche ? '<span class="ptag parche">Parche</span>' : '';
+const meTag = p => p.id === SES.jugador ? `<span class="me-tag">Tú</span>` : '';
 const forma = f => `<span class="forma">${f.map(r => `<i class="${r}" title="${{ G: 'Ganó', E: 'Empató', P: 'Perdió' }[r]}">${r}</i>`).join('')}</span>`;
 
 // Periodo del ranking: '' = todo, 'A2026' = un año, 'M2026-11' = un mes.
@@ -463,18 +474,18 @@ function vPelea() {
   const me = myPlayer();
   const top = (c, cuando) => !c ? '<p class="muted small" style="margin:2px 0 0">Todavía no hay partidos.</p>'
     : !c.lista.length ? `<p class="muted small" style="margin:2px 0 0">Nadie llega al mínimo todavía.</p>`
-    : `<ol class="pelea">${c.lista.slice(0, 3).map(x => `<li>${['🥇', '🥈', '🥉'][puesto(c, x)] || '🏅'} <strong>${esc(pName(x.id))}</strong>${x.id === me?.id ? ' <span class="me-tag">TÚ</span>' : ''} <span class="num">${fmt1(x.nota)}</span></li>`).join('')}</ol>`;
+    : `<ol class="pelea">${c.lista.slice(0, 3).map(x => `<li><span class="num">${puesto(c, x) + 1}</span><span>${esc(pName(x.id))}</span><span class="num">${fmt1(x.nota)}</span></li>`).join('')}</ol>`;
   const yo = (c, txt) => { if (!me || !c) return '';
     const i = c.lista.findIndex(x => x.id === me.id), s = c.st[me.id];
     if (i >= 0) return `<p class="small" style="margin:4px 0 0">Tú vas <strong>${puesto(c, c.lista[i]) + 1}°</strong> en ${txt} con ${fmt1(c.lista[i].nota)}.</p>`;
     const falta = c.min - (s?.pn || 0);
     return falta > 0 ? `<p class="small" style="margin:4px 0 0">Te falta nota en ${falta} partido${falta === 1 ? '' : 's'} más para competir en ${txt}.</p>` : ''; };
   const dm = diasHasta(finDeMes(mes)), da = diasHasta(anio + '-12-31');
-  const minimo = c => c && c.nn ? `<div class="muted small">Para competir: nota en al menos ${c.min} de ${c.nn} partido${c.nn === 1 ? '' : 's'}</div>` : '';
-  return `<div class="pelea-card"><div class="row spread"><h3>🐱 Así va la pelea por el gato</h3><button class="btn" data-act="compartir-pelea">Compartir 📲</button></div>
-    <div class="pelea-cols"><div><div class="lbl2">Gato de ${MESES[+mes.slice(5) - 1]}</div><div class="muted small">${enDias(dm).replace('s', 'S')}</div>${minimo(cm)}${top(cm)}${yo(cm, 'el mes')}</div>
-    <div><div class="lbl2">Gato del año ${anio}</div><div class="muted small">${da ? `Se elige el 31 de diciembre (${da} día${da === 1 ? '' : 's'})` : 'Se elige hoy'}</div>${minimo(ca)}${top(ca)}${yo(ca, 'el año')}</div></div>
-    <p class="muted small" style="margin:8px 0 0">Los gatos se eligen solos con las notas: el del mes, el último día del mes; el del año, el 31 de diciembre. Para competir hay que tener nota en al menos la mitad de los partidos. ¡Pon tus notas después de cada partido!</p></div>`;
+  const minimo = (c, txt) => c && c.nn ? `${txt}: nota en al menos ${c.min} de ${plural(c.nn, 'partido')}. ` : '';
+  return `<div class="pelea-card">${ic('gato')}<div class="row spread"><h3>La pelea por el gato</h3><button class="btn" data-act="compartir-pelea">${ic('compartir')}Compartir</button></div>
+    <div class="pelea-cols"><div><h4>${MESES[+mes.slice(5) - 1].replace(/^./, l => l.toUpperCase())}</h4><div class="muted small">${enDias(dm).replace(/^./, l => l.toUpperCase())}</div>${top(cm)}${yo(cm, 'el mes')}</div>
+    <div><h4>Año ${anio}</h4><div class="muted small">${enDias(da).replace(/^./, l => l.toUpperCase())}</div>${top(ca)}${yo(ca, 'el año')}</div></div>
+    ${mas('pelea', 'Cómo se elige', `Los gatos se eligen solos con las notas: el del mes, el último día del mes; el del año, el 31 de diciembre. Para competir hay que tener nota en al menos la mitad de los partidos. ${minimo(cm, 'Este mes')}${minimo(ca, 'Este año')}`)}</div>`;
 }
 // Texto para mandar al grupo de WhatsApp.
 function textoPelea() {
@@ -491,18 +502,19 @@ async function compartirPelea() {
 // Avisos arriba de la app: votar un partido pendiente, se acaba el mes, y el gato del mes pasado.
 const avisoVisto = k => { try { return localStorage.getItem('favoritos-aviso-' + k) === '1'; } catch { return false; } };
 function vAvisos() {
-  const me = myPlayer(); let html = '';
-  const cerrar = k => `<button class="x-aviso" data-aviso="${k}" aria-label="Ocultar aviso">×</button>`;
+  const me = myPlayer(), avisos = [];
+  const cerrar = k => `<button class="x-aviso" data-aviso="${esc(k)}" aria-label="Ocultar aviso">${ic('x')}</button>`;
   if (me) {
     const h = new Date(Date.now() - 10 * 864e5), hace10 = h.getFullYear() + '-' + String(h.getMonth() + 1).padStart(2, '0') + '-' + String(h.getDate()).padStart(2, '0'), votados = new Set(S.misVotos.map(v => v.matchId));
     const p = [...S.matches].sort(byFecha).reverse().find(m => m.fecha >= hace10 && (m.equipoA || []).includes(me.id) && !votados.has(m.id) && (m.equipoA || []).length > 1);
-    if (p && !avisoVisto('voto-' + p.id)) html += `<div class="note cta aviso"><span>🗳️ <strong>Te falta poner notas</strong> del partido vs ${esc(rivalDe(p))} (${esc(fmtFecha(p.fecha))}). Tus notas eligen al gato.</span><span class="row"><button class="btn pri" data-votar="${esc(p.id)}">Votar</button>${cerrar('voto-' + p.id)}</span></div>`;
+    if (p && !avisoVisto('voto-' + p.id)) avisos.push(`<div class="note cta aviso"><span><strong>Te falta poner notas</strong> Contra ${esc(rivalDe(p))}, ${esc(fmtFecha(p.fecha))}.</span><span class="row"><button class="btn pri" data-votar="${esc(p.id)}">Votar</button>${cerrar('voto-' + p.id)}</span></div>`);
   }
+  avisos.push(bannerPush());
   const mes = hoyMes(), dm = diasHasta(finDeMes(mes)), lider = gatoDe('M' + mes);
-  if (dm <= 5 && lider?.ids.length && !avisoVisto('fin-' + mes)) html += `<div class="note cta aviso"><span>⏳ ${dm ? `<strong>Quedan ${dm} día${dm === 1 ? '' : 's'}</strong> para elegir al` : '<strong>¡Hoy se elige</strong> al'} Gato de ${MESES[+mes.slice(5) - 1]}. Va ganando ${esc(nombresFigura(lider.ids))} (${fmt1(lider.nota)}).</span>${cerrar('fin-' + mes)}</div>`;
+  if (dm <= 5 && lider?.ids.length && !avisoVisto('fin-' + mes)) avisos.push(`<div class="note cta aviso"><span><strong>${dm ? (dm === 1 ? 'Queda 1 día' : `Quedan ${dm} días`) + ' para elegir al' : 'Hoy se elige al'} gato de ${MESES[+mes.slice(5) - 1]}</strong> Va ganando ${esc(nombresFigura(lider.ids))} (${fmt1(lider.nota)}).</span>${cerrar('fin-' + mes)}</div>`);
   const d = new Date(); d.setDate(0); const ant = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0'), ganador = gatoDe('M' + ant);
-  if (+today().slice(8) <= 5 && ganador?.ids.length && !avisoVisto('ganador-' + ant)) html += `<div class="note cta aviso"><span>🏆 <strong>${esc(nombresFigura(ganador.ids))}</strong> fue el Gato de ${MESES[+ant.slice(5) - 1]} con ${fmt1(ganador.nota)}. ¡Empieza la pelea de ${MESES[+mes.slice(5) - 1]}!</span>${cerrar('ganador-' + ant)}</div>`;
-  return html;
+  if (+today().slice(8) <= 5 && ganador?.ids.length && !avisoVisto('ganador-' + ant)) avisos.push(`<div class="note cta aviso"><span><strong>${esc(nombresFigura(ganador.ids))}, gato de ${MESES[+ant.slice(5) - 1]}</strong> Con nota ${fmt1(ganador.nota)}. Ya empezó la pelea de ${MESES[+mes.slice(5) - 1]}.</span>${cerrar('ganador-' + ant)}</div>`);
+  return avisos.filter(Boolean).join('');
 }
 const hoyMes = () => today().slice(0, 7);
 function vGatos() {
@@ -510,16 +522,16 @@ function vGatos() {
   const meses = [...new Set(S.matches.map(m => (m.fecha || '').slice(0, 7)).filter(x => x.startsWith(anio)))].sort().reverse();
   if (!meses.length) return '';
   const fila = (p, enCurso) => { const g = gatoDe(p);
-    return `<div class="it"><span><span class="pname">${esc(nombrePeriodo(p))}</span>${enCurso ? ' <span class="muted small">(en curso)</span>' : ''}</span>
-      <span class="small">${g?.ids.length ? `🐱 <strong>${esc(nombresFigura(g.ids))}</strong> <span class="muted num">${fmt1(g.nota)}</span>` : '<span class="muted">Sin gato todavía</span>'}</span></div>`; };
+    return `<div class="it"><span><span class="pname">${MESES[+p.slice(6) - 1].replace(/^./, l => l.toUpperCase())}</span>${enCurso ? ' <span class="muted small">(en curso)</span>' : ''}</span>
+      <span class="small">${g?.ids.length ? `<strong>${esc(nombresFigura(g.ids))}</strong> <span class="muted num">${fmt1(g.nota)}</span>` : '<span class="muted">Sin gato todavía</span>'}</span></div>`; };
   const anual = gatoDe('A' + anio), cerrado = anio < today().slice(0, 4);
-  return `<div class="sec-h"><h2>🐱 Gatos ${anio}</h2></div>
-    <div class="note cta gato-anio"><span>${cerrado ? 'Gato del año' : 'Gato del año (va ganando)'}: ${anual?.ids.length ? `<strong>${esc(nombresFigura(anual.ids))}</strong> · nota ${fmt1(anual.nota)} en ${anual.pn} partido${anual.pn === 1 ? '' : 's'}` : 'nadie todavía'}</span></div>
-    <div class="lista">${meses.map(m => fila('M' + m, m === hoyMes())).join('')}</div>
-    <p class="muted small">El gato del mes es el de mejor nota promedio del mes y el del año, el de mejor promedio del año. Para competir hay que tener nota en al menos la mitad de los partidos de ese mes o año. Los promedios se van acumulando con cada partido.</p>`;
+  return `<div class="sec-h"><h2>Gatos ${anio}</h2></div>
+    <div class="lista"><div class="it gato-anio"><span><span class="pname">${cerrado ? 'Gato del año' : 'Va ganando el año'}</span></span><span class="small">${anual?.ids.length ? `<strong>${esc(nombresFigura(anual.ids))}</strong> <span class="num">${fmt1(anual.nota)}</span> <span class="muted">en ${plural(anual.pn, 'partido')}</span>` : 'Nadie todavía'}</span></div>${meses.map(m => fila('M' + m, m === hoyMes())).join('')}</div>
+    ${mas('gatos', 'Cómo se eligen', `El gato del mes es el de mejor nota promedio del mes y el del año, el de mejor promedio del año. Para competir hay que tener nota en al menos la mitad de los partidos de ese mes o año. Los promedios se van acumulando con cada partido.`)}`;
 }
-const selPeriodo = () => `<label class="periodo small">Periodo <select id="periodo">${periodos().map(p => `<option value="${p}" ${S.periodo === p ? 'selected' : ''}>${esc(nombrePeriodo(p))}</option>`).join('')}</select></label>`;
-const vistasRank = () => `${selPeriodo()}<div class="row vistas" style="gap:6px"><button class="chip" data-rpos="" aria-pressed="${!S.rankPos}">General</button>${Object.keys(POS).map(p => `<button class="chip" data-rpos="${p}" aria-pressed="${S.rankPos === p}">${POS_ICO[p]} ${POS[p]}s</button>`).join('')}</div>`;
+const selPeriodo = () => `<label>Periodo <select id="periodo">${periodos().map(p => `<option value="${p}" ${S.periodo === p ? 'selected' : ''}>${esc(nombrePeriodo(p))}</option>`).join('')}</select></label>`;
+const selOrden = (op, v) => `<label>Ordenar por <select id="orden">${op.map(([k, l]) => `<option value="${k}" ${v === k ? 'selected' : ''}>${l}</option>`).join('')}</select></label>`;
+const vistasRank = orden => `<div class="vistas"><button class="chip" data-rpos="" aria-pressed="${!S.rankPos}">Todos</button>${Object.keys(POS).map(p => `<button class="chip" data-rpos="${p}" aria-pressed="${S.rankPos === p}">${POS[p]}s</button>`).join('')}</div><div class="filtros">${selPeriodo()}${orden}</div>`;
 const POS_COLS = {
   POR: [['Vallas', s => s.vallas, 'Partidos sin recibir goles'], ['GC/PJ', s => fmt1(s.gc / s.pj), 'Goles recibidos por partido']],
   DEF: [['Vallas', s => s.vallas, 'Partidos sin recibir goles'], ['GC/PJ', s => fmt1(s.gc / s.pj), 'Goles recibidos por partido'], ['Goles', s => s.g]],
@@ -537,10 +549,10 @@ function vRankingPos(pos) {
     return (x.p.apodo || x.p.nombre).localeCompare(y.p.apodo || y.p.nombre);
   });
   const tabla = rk.length ? `<div class="tbl-wrap"><table><thead><tr><th>#</th><th class="l">Jugador</th><th title="Partidos jugados de ${POS[pos].toLowerCase()}">PJ</th><th title="Ganados-Empatados-Perdidos">G-E-P</th>${cols.map(c => `<th${c[2] ? ` title="${c[2]}"` : ''}>${c[0]}</th>`).join('')}<th title="Promedio de las notas en esos partidos">Nota</th></tr></thead>
-    <tbody>${rk.map(({ p, s }, i) => `<tr data-player="${esc(p.id)}" class="${i === 0 ? 'top1' : ''}"><td class="pos"><span>${i + 1}</span></td><td class="l"><span class="pname">${esc(p.apodo || p.nombre)}</span>${parcheTag(p)}${meTag(p)}</td><td class="num">${s.pj}</td><td class="num">${s.pg}-${s.pe}-${s.pp}</td>${cols.map(c => `<td class="num">${c[1](s)}</td>`).join('')}<td class="num${S.posSort === 'nota' ? ' hl' : ''}">${fmt1(s.nota)}</td></tr>`).join('')}</tbody></table></div>`
+    <tbody>${rk.map(({ p, s }, i) => `<tr data-player="${esc(p.id)}" class="${i === 0 ? 'top1' : ''}${p.id === SES.jugador ? ' soy' : ''}"><td class="pos"><span>${i + 1}</span></td><td class="l"><span class="pname">${esc(p.apodo || p.nombre)}</span>${parcheTag(p)}${meTag(p)}</td><td class="num">${s.pj}</td><td class="num">${s.pg}-${s.pe}-${s.pp}</td>${cols.map(c => `<td class="num">${c[1](s)}</td>`).join('')}<td class="num${S.posSort === 'nota' ? ' hl' : ''}">${fmt1(s.nota)}</td></tr>`).join('')}</tbody></table></div>`
     : `<div class="note empty"><h3>Nadie ha jugado de ${POS[pos].toLowerCase()} todavía</h3><p>Cuando carguen partidos marcando dónde jugó cada uno, aparece aquí.</p></div>`;
-  return `${vistasRank()}<div class="sec-h"><h2>${POS_ICO[pos]} Mejores ${POS[pos].toLowerCase()}s</h2><div class="row"><button class="chip" data-psort="nota" aria-pressed="${S.posSort === 'nota'}">Por nota</button><button class="chip" data-psort="stat" aria-pressed="${S.posSort === 'stat'}">Por ${POS_STAT[pos].toLowerCase()}</button></div></div>${tabla}
-    <p class="muted small">Cuenta solo los partidos jugados de ${POS[pos].toLowerCase()}: si alguien rota, cada puesto lleva su propia cuenta. Si en un partido no se anotó el puesto, se usa el de su ficha. La nota es el promedio que le pusieron en esos partidos.</p>`;
+  return `${vistasRank(selOrden([['nota', 'Nota'], ['stat', POS_STAT[pos]]], S.posSort))}<div class="sec-h"><h2>Mejores ${POS[pos].toLowerCase()}s</h2></div>${tabla}
+    ${mas('puesto', 'Cómo se calcula', `Cuenta solo los partidos jugados de ${POS[pos].toLowerCase()}: si alguien rota, cada puesto lleva su propia cuenta. Si en un partido no se anotó el puesto, se usa el de su ficha. La nota es el promedio que le pusieron en esos partidos.`)}`;
 }
 function vRanking() {
   if (!S.players.length) return emptyPlayers();
@@ -550,33 +562,26 @@ function vRanking() {
   const best = k => ranked(st, k)[0];
   const lider = best('pts'), gol = best('g'), nota = best('nota');
   const gp = S.periodo ? gatoDe(S.periodo) : null;
-  const gatoP = gp ? `<div class="note cta gato-anio"><span>🐱 Gato de ${esc(nombrePeriodo(S.periodo).replace('Año ', 'l año '))}${(S.periodo[0] === 'M' ? S.periodo.slice(1) === hoyMes() : S.periodo.slice(1) === today().slice(0, 4)) ? ' (va ganando)' : ''}: ${gp.ids.length ? `<strong>${esc(nombresFigura(gp.ids))}</strong> · nota ${fmt1(gp.nota)} en ${gp.pn} partido${gp.pn === 1 ? '' : 's'}` : 'nadie todavía'}</span></div>` : '';
-  const pod = (S.periodo ? '' : vPelea()) + (ms.length ? `${gatoP}<div class="podio">
-    <div><div class="lbl">Puntero</div><div class="who">${esc(pName(lider.p.id))}</div><div class="stat num">${lider.s.pts} pts en ${lider.s.pj} PJ</div></div>
-    <div><div class="lbl">Goleador</div><div class="who">${gol.s.g ? esc(pName(gol.p.id)) : '–'}</div><div class="stat num">${gol.s.g} goles</div></div>
-    ${gp ? `<div><div class="lbl">🐱 Gato</div><div class="who">${gp.ids.length ? esc(nombresFigura(gp.ids)) : '–'}</div><div class="stat num">${gp.ids.length ? fmt1(gp.nota) + ' promedio' : 'Todavía nadie'}</div></div>`
-    : `<div><div class="lbl">Mejor nota</div><div class="who">${nota.s.nota != null ? esc(pName(nota.p.id)) : '–'}</div><div class="stat num">${nota.s.nota != null ? fmt1(nota.s.nota) + ' promedio · ' + nota.s.nc + ' votos' : 'Nadie ha puesto notas aún'}</div></div>`}
-  </div>` : '');
-  const sortBtns = Object.entries(SORTS).map(([k, v]) => `<button class="chip" data-sort="${k}" aria-pressed="${S.sort === k}">${v.l}</button>`).join('');
-  const hl = k => S.sort === k ? ' hl' : '';
+  const enCurso = S.periodo[0] === 'M' ? S.periodo.slice(1) === hoyMes() : S.periodo.slice(1) === today().slice(0, 4);
+  const pod = ms.length ? `<div class="podio num">
+    <div><div class="cifra">${lider.s.pts}</div><div class="who">${esc(pName(lider.p.id))}</div><div class="stat">${lider.s.pts === 1 ? 'Punto' : 'Puntos'} en ${plural(lider.s.pj, 'partido')}</div></div>
+    <div><div class="cifra">${gol.s.g}</div><div class="who">${gol.s.g ? esc(pName(gol.p.id)) : 'Nadie aún'}</div><div class="stat">Goles, el goleador</div></div>
+    ${gp ? `<div><div class="cifra">${gp.ids.length ? fmt1(gp.nota) : '–'}</div><div class="who">${gp.ids.length ? esc(nombresFigura(gp.ids)) : 'Nadie aún'}</div><div class="stat">${enCurso ? 'Va de gato' : 'Gato'}</div></div>`
+    : `<div><div class="cifra">${fmt1(nota.s.nota)}</div><div class="who">${nota.s.nota != null ? esc(pName(nota.p.id)) : 'Nadie aún'}</div><div class="stat">Mejor nota${nota.s.nota != null ? `, ${plural(nota.s.nc, 'voto')}` : ''}</div></div>`}
+  </div>` : '';
+  // La columna por la que se ordena va primero, para verla sin mover la tabla. Tocar otra columna ordena por ella.
+  const COLS = { pts: ['Pts', s => s.pts, 'Puntos'], nota: ['Nota', s => fmt1(s.nota), 'Promedio de las notas que le pusieron'], g: ['Goles', s => s.g, 'Goles'], a: ['Asist.', s => s.a, 'Asistencias'], rend: ['Rend.', s => s.pj ? Math.round(s.rend * 100) + '%' : '–', 'Puntos obtenidos sobre los posibles'], mvp: ['Gatos', s => s.mvp, 'Veces que fue el de mejor nota del partido'] };
+  const resto = Object.keys(COLS).filter(k => k !== S.sort);
+  const th = k => `<th class="${k === S.sort ? 'hl' : ''}" title="${COLS[k][2]}"${k === S.sort ? ' aria-sort="descending"' : ''}><button data-sort="${k}">${COLS[k][0]}</button></th>`;
   const lead = s => s.pj > 0 && SORTS[S.sort].f(s)[0] > 0;
-  const rows = rk.map(({ p, s }, i) => `<tr data-player="${esc(p.id)}" class="${i === 0 && lead(s) ? 'top1' : ''}">
-    <td class="pos"><span>${i + 1}</span></td>
-    <td class="l"><span class="pname">${esc(p.apodo || p.nombre)}</span>${posTag(p)}${meTag(p)}</td>
-    <td class="num">${s.pj}</td>
-    <td class="num">${s.pg}-${s.pe}-${s.pp}</td>
-    <td class="num${hl('pts')}">${s.pts}</td>
-    <td class="num${hl('rend')}">${s.pj ? Math.round(s.rend * 100) + '%' : '–'}</td>
-    <td class="num${hl('g')}">${s.g}</td>
-    <td class="num${hl('a')}">${s.a}</td>
-    <td class="num${hl('nota')}">${fmt1(s.nota)}</td>
-    <td class="num${hl('mvp')}">${s.mvp}</td>
-    <td class="l">${forma(s.forma)}</td></tr>`).join('');
-  return `${vistasRank()}${pod}
-  <div class="sec-h"><h2>Tabla</h2><div class="row">${sortBtns}</div></div>
-  <div class="tbl-wrap"><table><thead><tr><th>#</th><th class="l">Jugador</th><th title="Partidos jugados">PJ</th><th title="Ganados-Empatados-Perdidos">G-E-P</th><th>Pts</th><th title="Puntos obtenidos sobre los posibles">Rend.</th><th>Goles</th><th>Asist.</th><th title="Promedio de las notas que le pusieron">Nota</th><th title="Veces que fue el de mejor nota del partido">Gatos</th><th class="l">Últimos 5</th></tr></thead><tbody>${rows}</tbody></table></div>
-  <p class="muted small">Ganar vale 3 puntos y empatar 1. Las notas van del 1 al 10, las ponen los demás después de cada partido y nadie se pone nota a sí mismo.</p>
-  ${S.periodo ? '' : vRachas()}
+  const rows = rk.map(({ p, s }, i) => `<tr data-player="${esc(p.id)}" class="${i === 0 && lead(s) ? 'top1' : ''}${p.id === SES.jugador ? ' soy' : ''}">
+    <td class="pos num">${i + 1}</td><td class="l"><span class="pname">${esc(p.apodo || p.nombre)}</span>${parcheTag(p)}</td>
+    <td class="num hl">${COLS[S.sort][1](s)}</td><td class="num">${s.pj}</td><td class="num">${s.pg}-${s.pe}-${s.pp}</td>
+    ${resto.map(k => `<td class="num">${COLS[k][1](s)}</td>`).join('')}<td class="l">${forma(s.forma)}</td></tr>`).join('');
+  return `${vistasRank(selOrden(Object.entries(SORTS).map(([k, v]) => [k, v.l]), S.sort))}${pod}
+  <div class="tbl-wrap"><table><thead><tr><th aria-label="Puesto"></th><th class="l">Jugador</th>${th(S.sort)}<th title="Partidos jugados">PJ</th><th title="Ganados, empatados y perdidos">G-E-P</th>${resto.map(th).join('')}<th class="l">Últimos 5</th></tr></thead><tbody>${rows}</tbody></table></div>
+  ${mas('tabla', 'Cómo se calcula', 'Ganar vale 3 puntos y empatar 1. Las notas van del 1 al 10, las ponen los demás después de cada partido y nadie se pone nota a sí mismo.')}
+  ${S.periodo ? '' : vPelea() + vRachas()}
   ${vGatos()}`;
 }
 function emptyPlayers() {
@@ -584,39 +589,41 @@ function emptyPlayers() {
 }
 function scorersLine(m) {
   const g = Object.entries(m.goles || {}).filter(([, n]) => +n > 0).sort((a, b) => b[1] - a[1]).map(([id, n]) => esc(pName(id)) + (n > 1 ? ` (${n})` : ''));
-  return g.length ? 'Goles: ' + g.join(', ') : 'Sin goleadores anotados';
+  return g.length ? g.join(', ') : 'Sin goleadores anotados';
 }
 function vPartidos() {
   const head = `<div class="sec-h"><h2>Partidos</h2>${S.players.length ? `<button class="btn pri" data-act="new-match">Cargar resultado</button>` : ''}</div>`;
   if (!S.players.length) return head + emptyPlayers();
   if (!S.matches.length) return head + `<div class="note empty"><h3>Sin partidos cargados</h3><p>Después de cada partido, carga el marcador contra el rival, quiénes jugaron y quién hizo los goles. La tabla se arma sola.</p></div>`;
-  const vistas = `<div class="row"><button class="chip" data-vpart="" aria-pressed="${!S.verRivales}">Por fecha</button><button class="chip" data-vpart="1" aria-pressed="${S.verRivales}">Contra cada rival</button></div>`;
+  const vistas = `<div class="vistas"><button class="chip" data-vpart="" aria-pressed="${!S.verRivales}">Por fecha</button><button class="chip" data-vpart="1" aria-pressed="${S.verRivales}">Contra cada rival</button></div>`;
   if (S.verRivales) return head + vistas + vRivales();
   const ms = [...S.matches].sort(byFecha).reverse();
-  return head + vistas + `<div class="matches">${ms.map(m => { const a = +m.golesA || 0, b = +m.golesB || 0; return `<button class="match" data-match="${esc(m.id)}">
-    <div class="row spread small muted"><span>${esc(fmtFecha(m.fecha, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }))}</span><span>${esc(m.lugar || '')}</span></div>
-    <div class="score"><span class="t">${NOSOTROS}</span><span class="n num"><span class="${a > b ? 'win' : ''}">${a}</span> – <span class="${b > a ? 'win' : ''}">${b}</span></span><span class="t b">${esc(rivalDe(m))}</span></div>
-    <div class="scorers">${scorersLine(m)}${(f => f.length ? ` · 🐱 Gato: ${esc(nombresFigura(f))}` : '')(figuras(m).ids)}</div></button>`; }).join('')}</div>`;
+  const porMes = Object.entries(ms.reduce((o, m) => ((o['m' + (m.fecha || '').slice(0, 7)] ??= []).push(m), o), {}));
+  return head + vistas + porMes.map(([k, xs]) => `<h3 class="mes">${k.length > 1 ? `${MESES[+k.slice(6) - 1]} ${k.slice(1, 5)}` : 'Sin fecha'}</h3><div class="lista">${xs.map(m => { const a = +m.golesA || 0, b = +m.golesB || 0, f = figuras(m).ids; return `<button class="match" data-match="${esc(m.id)}">
+    <span class="cuando num"><b>${+(m.fecha || '').slice(8) || '–'}</b>${esc(fmtFecha(m.fecha, { weekday: 'short' }))}</span>
+    <span><span class="vs">${esc(rivalDe(m))}</span><br><span class="scorers">${m.lugar ? esc(m.lugar) + '<br>' : ''}${scorersLine(m)}${f.length ? `<br>${ic('gato')} ${esc(nombresFigura(f))}` : ''}</span></span>
+    <span class="marcador num ${a > b ? 'G' : a < b ? 'P' : 'E'}" aria-label="${resultado(a, b)} ${a} a ${b}">${a}–${b}</span></button>`; }).join('')}</div>`).join('');
 }
 function vPlantel() {
   const st = stats();
-  const head = `<div class="sec-h"><h2>Plantel <span class="muted num" style="font-size:20px">${S.players.filter(p => !p.parche).length}</span></h2><button class="btn pri" data-act="${myPlayer() ? 'new-player' : 'nuevo-yo'}">${myPlayer() ? 'Agregar jugador' : 'Anotarme'}</button></div>`;
+  const head = `<div class="sec-h"><h2>Plantel <span class="num">${S.players.filter(p => !p.parche).length}</span></h2><button class="btn pri" data-act="${myPlayer() ? 'new-player' : 'nuevo-yo'}">${myPlayer() ? 'Agregar jugador' : 'Anotarme'}</button></div>`;
   if (!S.players.length) return head + emptyPlayers();
   const dn = p => p.numero == null || p.numero === '' ? 99 : +p.numero;
   const ps = [...S.players].sort((a, b) => dn(a) - dn(b) || (a.apodo || a.nombre).localeCompare(b.apodo || b.nombre));
   const fichas = xs => `<div class="squad">${xs.map(p => { const s = st[p.id]; return `<button class="ficha${p.parche ? ' es-parche' : ''}" data-player="${esc(p.id)}">
-    <span class="dorsal num">${esc(p.numero ?? '–')}</span>
+    ${polera(p)}
     <span class="nm">${esc(p.apodo || p.nombre)}${meTag(p)}</span>
-    <span class="ps">${esc(POS[p.posicion] || 'Sin posición')}${p.posicion2 ? ' / ' + esc(POS[p.posicion2]) : ''}</span>
-    <span class="nota num"><span>${s.pj} PJ · ${s.g} G</span><span>Nota <b>${fmt1(s.nota)}</b></span></span></button>`; }).join('')}</div>`;
+    <span class="ps">${esc(POS[p.posicion] || 'Sin posición')}${p.posicion2 ? ' y ' + esc((POS[p.posicion2] || p.posicion2).toLowerCase()) : ''}</span>
+    <span class="ps num">${plural(s.pj, 'partido')}, ${plural(s.g, 'gol', 'goles')}</span>
+    <span class="nota num">Nota <b>${fmt1(s.nota)}</b></span></button>`; }).join('')}</div>`;
   const parches = ps.filter(p => p.parche);
-  return head + fichas(ps.filter(p => !p.parche)) + `<div class="sec-h"><h2>Parches <span class="muted num" style="font-size:20px">${parches.length}</span></h2><button class="btn" data-act="new-parche">Agregar parche</button></div>
+  return head + fichas(ps.filter(p => !p.parche)) + `<div class="sec-h"><h2>Parches <span class="num">${parches.length}</span></h2><button class="btn" data-act="new-parche">Agregar parche</button></div>
     ${parches.length ? fichas(parches) : '<p class="muted small" style="margin:0">Los parches son jugadores esporádicos: juegan, reciben notas y tienen sus estadísticas, pero no entran a la app ni votan.</p>'}`;
 }
 function vProxima() {
   const pr = S.proxima || {}, voy = new Set(S.anotados.map(a => a.id)), cup = +pr.cupos || 0, n = voy.size;
-  const info = `<div class="sec-h"><h2>Próxima pichanga</h2><button class="btn" data-act="edit-prox">${pr.fecha ? 'Cambiar datos' : 'Poner fecha'}</button></div>
-   <div class="row"><div class="cupo" aria-label="Cupos"><i style="width:${cup ? Math.min(100, n / cup * 100) : 0}%"></i></div><span class="num small"><b>${n}</b>${cup ? ' de ' + cup : ''} anotados${cup && n >= cup ? ' · ¡Completo!' : ''}</span></div>`;
+  const info = `<div class="sec-h"><h2>¿Quién va?</h2><button class="btn" data-act="edit-prox">${pr.fecha ? 'Cambiar datos' : 'Poner fecha'}</button></div>
+   <div class="row"><div class="cupo" aria-label="Cupos"><i style="width:${cup ? Math.min(100, n / cup * 100) : 0}%"></i></div><span class="num small"><b>${n}</b>${cup ? ' de ' + cup : ''} anotados${cup && n >= cup ? ', completo' : ''}</span></div>`;
   if (!S.players.length) return info + emptyPlayers();
   const me = myPlayer();
   const ps = [...S.players].sort((a, b) => (voy.has(b.id) - voy.has(a.id)) || ((b.id === me?.id) - (a.id === me?.id)) || (a.apodo || a.nombre).localeCompare(b.apodo || b.nombre));
@@ -715,17 +722,17 @@ function vAlineacion(al) {
   const sobran = tit.filter(id => !voy.has(id)), banca = S.anotados.map(a => a.id).filter(id => pById(id) && !tit.includes(id));
   const st = stats();
   const carta = (id, p) => `<button type="button" class="jug carta${selJug === id ? ' sel' : ''}${sobran.includes(id) ? ' fuera' : ''}${id === SES.jugador ? ' yo' : ''}" data-jug="${esc(id)}">
-    <span class="c-nota num">${st[id]?.nota != null ? fmt1(st[id].nota) : '–'}</span><span class="c-pos">${POS_CORTO[p]}</span><span class="c-nom">${esc(pName(id))}</span></button>`;
-  const casilla = ([p, x, y], i) => `<div class="slot" data-zona="slot:${i}" style="left:${x}%;top:${y}%">${slots[i] ? carta(slots[i], p) : `<span class="vacio"><b>+</b>${POS_CORTO[p]}</span>`}</div>`;
+    ${polera(pById(id))}${st[id]?.nota != null ? `<span class="c-nota num">${fmt1(st[id].nota)}</span>` : ''}<span class="c-nom">${esc(pName(id))}</span><span class="c-pos">${POS_CORTO[p]}</span></button>`;
+  const casilla = ([p, x, y], i) => `<div class="slot" data-zona="slot:${i}" style="left:${x}%;top:${y}%">${slots[i] ? carta(slots[i], p) : `<span class="vacio">${ic('mas')}${POS_CORTO[p]}</span>`}</div>`;
   const fmt = f[0];
   return `<div class="sec-h"><h2>Alineación</h2>${tit.length ? '<button class="btn pri" data-act="usar-equipos">Usar en el partido</button>' : ''}</div>
-    <div class="row" style="gap:6px"><button class="chip" data-fmt="6" aria-pressed="${fmt === '6'}">Fútbol 6</button><button class="chip" data-fmt="5" aria-pressed="${fmt === '5'}">Fútbol 5</button>
-      <span class="muted small" style="margin-left:4px">Formación:</span>${Object.keys(FORMACIONES).filter(k => k[0] === fmt).map(k => `<button class="chip" data-form="${k}" aria-pressed="${k === f}">${k.slice(2)}</button>`).join('')}</div>
+    <div class="vistas"><button class="chip" data-fmt="6" aria-pressed="${fmt === '6'}">Fútbol 6</button><button class="chip" data-fmt="5" aria-pressed="${fmt === '5'}">Fútbol 5</button>
+      <span style="flex:none;width:10px"></span>${Object.keys(FORMACIONES).filter(k => k[0] === fmt).map(k => `<button class="chip" data-form="${k}" aria-pressed="${k === f}">${k.slice(2)}</button>`).join('')}</div>
     ${sobran.length ? `<div class="note small">${esc(sobran.map(pName).join(', '))} ya no está${sobran.length > 1 ? 'n' : ''} anotado${sobran.length > 1 ? 's' : ''}. Llévalo${sobran.length > 1 ? 's' : ''} a la banca.</div>` : ''}
     <div class="cancha2"><span class="ln-circulo"></span><span class="ln-area"></span><span class="ln-chica"></span><span class="ln-media-luna"></span><span class="ln-penal"></span>
       ${forma.map(casilla).join('')}</div>
-    <div class="row spread small"><span><strong>${NOSOTROS}</strong> · ${tit.length} de ${forma.length} en cancha${tit.length && !slots[0] ? ' · ⚠️ falta el arquero' : ''}</span><span class="muted">El número es su nota promedio</span></div>
-    <div class="zona banca" data-zona="banca"><span class="zl">Suplentes · banca</span>${banca.map(id => `<button type="button" class="jug${selJug === id ? ' sel' : ''}" data-jug="${esc(id)}">${esc(pName(id))}</button>`).join('') || '<span class="muted small">Arrastra aquí a los suplentes</span>'}</div>
+    <div class="row spread small"><span><strong>${tit.length} de ${forma.length} en cancha</strong>${tit.length && !slots[0] ? ', falta el arquero' : ''}</span><span class="muted">En amarillo, su nota</span></div>
+    <div class="zona banca" data-zona="banca"><span class="zl">Banca</span>${banca.map(id => `<button type="button" class="jug${selJug === id ? ' sel' : ''}" data-jug="${esc(id)}">${esc(pName(id))}</button>`).join('') || '<span class="muted small">Arrastra aquí a los suplentes</span>'}</div>
     <div class="row spread"><p class="muted small" style="margin:0">${selJug ? `Ahora toca dónde va <strong>${esc(pName(selJug))}</strong> (si hay alguien, se cambian de lugar).` : (tit.length ? 'Arrastra a cada jugador a una casilla, o tócalo y después toca dónde va. Si la casilla tiene a alguien, se cambian. Los suplentes quedan en la banca.' : 'Toca "Ubicar a todos por su posición" o arrastra a cada uno desde la banca a una casilla.')}</p>${tit.length ? '<button class="btn" data-act="alin-borrar">Borrar alineación</button>' : ''}</div>`;
 }
 // Ubica a los anotados en la formación según la posición de su ficha; los que no caben quedan en la banca.
@@ -739,7 +746,7 @@ function armar() {
 let sheetCtx = null;
 function openSheet(title, body, ctx) {
   sheetCtx = ctx || null;
-  $('#sheet-card').innerHTML = `<div class="sheet-head"><div>${title}</div><button class="x" data-act="close" aria-label="Cerrar">×</button></div><div class="sheet-body" id="sheet-body">${body}</div>`;
+  $('#sheet-card').innerHTML = `<div class="sheet-head"><div>${title}</div><button class="x" data-act="close" aria-label="Cerrar">${ic('x')}</button></div><div class="sheet-body" id="sheet-body">${body}</div>`;
   $('#sheet').hidden = false; document.body.style.overflow = 'hidden';
 }
 function closeSheet() { $('#sheet').hidden = true; document.body.style.overflow = ''; sheetCtx = null; }
@@ -836,7 +843,7 @@ async function verPapelera() {
   if (!r.ok) { manejarError(r.error); return; }
   const ps = r.partidos || [];
   openSheet(`<h2>Papelera</h2>`, `<p class="muted small" style="margin:0 0 8px">Los partidos borrados quedan aquí. Si alguien borró uno por error, recupéralo con sus notas y votos.</p>
-    ${ps.length ? `<div class="lista">${ps.map(m => `<div class="it"><span><span class="num">${esc(fmtFecha(m.fecha, { day: 'numeric', month: 'short', year: 'numeric' }))} · ${+m.golesA}–${+m.golesB} vs ${esc(rivalDe(m))}</span> <span class="muted small">${esc(m.lugar || '')}</span></span><button class="btn" data-act="restaurar" data-id="${esc(m.id)}">Recuperar</button></div>`).join('')}</div>` : '<p class="muted">No hay partidos borrados.</p>'}`, { type: 'papelera' });
+    ${ps.length ? `<div class="lista">${ps.map(m => `<div class="it"><span><span class="num">${esc(fmtFecha(m.fecha, { day: 'numeric', month: 'short', year: 'numeric' }))} <strong>${+m.golesA}–${+m.golesB}</strong> vs ${esc(rivalDe(m))}</span> <span class="muted small">${esc(m.lugar || '')}</span></span><button class="btn" data-act="restaurar" data-id="${esc(m.id)}">Recuperar</button></div>`).join('')}</div>` : '<p class="muted">No hay partidos borrados.</p>'}`, { type: 'papelera' });
 }
 async function activarAdmin() {
   const clave = $('#adm-in').value;
@@ -893,21 +900,21 @@ function playerSheet(id) {
   const hist = [...S.matches].filter(m => (m.equipoA || []).includes(id) || (m.equipoB || []).includes(id)).sort(byFecha).reverse().slice(0, 8);
   const rows = hist.map(m => {
     const inA = (m.equipoA || []).includes(id), gf = inA ? +m.golesA || 0 : +m.golesB || 0, gc = inA ? +m.golesB || 0 : +m.golesA || 0, r = gf > gc ? 'G' : gf < gc ? 'P' : 'E', np = notasPartido(m.id)[id];
-    return `<div class="prow"><span class="nm">${forma([r])} ${esc(fmtFecha(m.fecha))} <span class="num">${gf}–${gc}</span> <span class="muted small">vs ${esc(rivalDe(m))}</span></span><span class="small muted num">${+m.goles?.[id] ? m.goles[id] + ' G ' : ''}${+m.asist?.[id] ? m.asist[id] + ' A ' : ''}${figuras(m).ids.includes(id) ? '· 🐱 Gato ' : ''}${np ? `· nota ${fmt1(np.avg)}` : ''}</span></div>`;
+    return `<div class="prow"><span class="nm">${forma([r])} ${esc(fmtFecha(m.fecha))} <span class="num">${gf}–${gc}</span> <span class="muted small">vs ${esc(rivalDe(m))}</span></span><span class="small muted num">${+m.goles?.[id] ? plural(+m.goles[id], 'gol', 'goles') + ' ' : ''}${+m.asist?.[id] ? +m.asist[id] + ' asist. ' : ''}${figuras(m).ids.includes(id) ? ic('gato') + ' ' : ''}${np ? `Nota ${fmt1(np.avg)}` : ''}</span></div>`;
   }).join('');
   const puedeEditar = esAdmin() || id === SES.jugador || (p.parche && !!myPlayer());
-  openSheet(`<h2>${esc(p.apodo || p.nombre)}${p.parche ? ' <span class="me-tag">PARCHE</span>' : ''}</h2><div class="small" style="opacity:.85">${esc(p.nombre)}${p.numero != null ? ' · #' + esc(p.numero) : ''} · ${esc(POS[p.posicion] || 'Sin posición')}${p.posicion2 ? ' / ' + esc(POS[p.posicion2]) : ''}${p.pie ? ' · Pie ' + esc(p.pie.toLowerCase()) : ''}</div>`, `
+  openSheet(`<div class="quien">${polera(p)}<div><h2>${esc(p.apodo || p.nombre)}${p.parche ? ' <span class="me-tag">Parche</span>' : ''}</h2><div class="small">${p.apodo && p.apodo !== p.nombre ? esc(p.nombre) + '<br>' : ''}${esc(POS[p.posicion] || 'Sin posición')}${p.posicion2 ? ' y ' + esc((POS[p.posicion2] || p.posicion2).toLowerCase()) : ''}${p.pie ? ', pie ' + esc(p.pie.toLowerCase()) : ''}</div></div></div>`, `
     <div class="statgrid num">
-     <div><div class="v">${fmt1(s.nota)}</div><div class="k">Nota (${s.nc})</div></div>
+     <div><div class="v">${fmt1(s.nota)}</div><div class="k">Nota (${plural(s.nc, 'voto')})</div></div>
      <div><div class="v">${s.pj}</div><div class="k">Jugados</div></div>
-     <div><div class="v">${s.pg}-${s.pe}-${s.pp}</div><div class="k">G-E-P</div></div>
+     <div><div class="v">${s.pg}-${s.pe}-${s.pp}</div><div class="k">Gan-Emp-Per</div></div>
      <div><div class="v">${s.pts}</div><div class="k">Puntos</div></div>
      <div><div class="v">${s.g}</div><div class="k">Goles</div></div>
-     <div><div class="v">${s.a}</div><div class="k">Asist.</div></div>
+     <div><div class="v">${s.a}</div><div class="k">Asistencias</div></div>
      <div><div class="v">${s.mvp}</div><div class="k">Gatos</div></div>
-     <div><div class="v">${s.pj ? (s.g / s.pj).toFixed(1).replace('.', ',') : '–'}</div><div class="k">Goles/PJ</div></div>
+     <div><div class="v">${s.pj ? (s.g / s.pj).toFixed(1).replace('.', ',') : '–'}</div><div class="k">Goles por partido</div></div>
     </div>
-    ${(c => Object.keys(c).length ? `<p class="small muted" style="margin:0">Puestos jugados: ${Object.entries(c).sort((x, y) => y[1] - x[1]).map(([k, n]) => `${POS_ICO[k]} ${POS[k]} ${n}`).join(' · ')}</p>` : '')(S.matches.reduce((c, m) => { if ((m.equipoA || []).includes(id) || (m.equipoB || []).includes(id)) { const k = posDe(m, id); if (k) c[k] = (c[k] || 0) + 1; } return c; }, {}))}
+    ${(c => Object.keys(c).length ? `<p class="small muted" style="margin:0">Ha jugado de ${new Intl.ListFormat('es-CL').format(Object.entries(c).sort((x, y) => y[1] - x[1]).map(([k, n]) => `${(POS[k] || k).toLowerCase()} (${n})`))}.</p>` : '')(S.matches.reduce((c, m) => { if ((m.equipoA || []).includes(id) || (m.equipoB || []).includes(id)) { const k = posDe(m, id); if (k) c[k] = (c[k] || 0) + 1; } return c; }, {}))}
     ${S.players.length > 1 ? `<button class="btn full" data-act="comparar" data-id="${esc(id)}">Comparar con otro jugador</button>` : ''}
     ${vLogros(id, s)}
     <div><div class="lbl2">Últimos partidos</div>${rows || '<p class="muted">Todavía no juega ningún partido cargado.</p>'}</div>
@@ -939,12 +946,12 @@ function renderMatchForm() {
     <div class="field"><label for="mf-lugar">Cancha</label><input id="mf-lugar" maxlength="50" value="${esc(d.lugar)}" placeholder="Ej: Club Ñuñoa, cancha 3"></div></div>
    <div class="field"><label for="mf-rival">Rival</label><input id="mf-rival" maxlength="40" list="mf-rivales" autocomplete="off" value="${esc(d.rival)}" placeholder="Nombre del otro equipo (opcional)"><datalist id="mf-rivales">${rivales().filter(r => r.k).map(r => `<option value="${esc(r.nombre)}"></option>`).join('')}</datalist></div>
    <div class="bigscore"><div class="side"><span>${NOSOTROS}</span><input id="mf-ga" class="num" type="number" min="0" max="99" inputmode="numeric" value="${d.golesA}" aria-label="Goles nuestros"></div>
-    <span class="muted" style="font-family:var(--f-display);font-size:32px">–</span>
+    <span class="raya">–</span>
     <div class="side"><span>${esc(d.rival || 'Rival')}</span><input id="mf-gb" class="num" type="number" min="0" max="99" inputmode="numeric" value="${d.golesB}" aria-label="Goles del rival"></div></div>
-   <div><div class="lbl2">Quiénes jugaron</div><p class="muted small" style="margin:2px 0 4px">Marca a los que jugaron (titulares y los que entraron), dónde jugó más cada uno (Arq, Def, Vol o Del) y súmale sus goles (G) y asistencias (A). Nuestro marcador se va sumando solo; los goles del rival ponlos a mano.</p>
+   <div><div class="lbl2">Quiénes jugaron</div><p class="muted small" style="margin:2px 0 4px">Marca a los que jugaron (titulares y los que entraron), dónde jugó más cada uno (Arq, Def, Vol o Del) y súmale sus goles y asistencias. Nuestro marcador se va sumando solo; los goles del rival ponlos a mano.</p>
    ${ps.map(p => { const t = d.asign[p.id] || ''; return `<div class="prow"><span class="nm">${esc(p.apodo || p.nombre)}${t ? ` <select class="possel" data-pos="${esc(p.id)}" aria-label="Puesto de ${esc(p.apodo || p.nombre)}"><option value="">Puesto</option>${Object.keys(POS).map(k => `<option value="${k}" ${d.pos[p.id] === k ? 'selected' : ''}>${POS_CORTO[k]}</option>`).join('')}</select>` : posTag(p)}</span>
-     <span class="row" style="gap:8px">${t ? `<span class="step">G<button type="button" data-st="goles" data-id="${esc(p.id)}" data-d="-1" aria-label="Quitar gol">−</button><b class="num">${+d.goles[p.id] || 0}</b><button type="button" data-st="goles" data-id="${esc(p.id)}" data-d="1" aria-label="Sumar gol">+</button></span>
-       <span class="step">A<button type="button" data-st="asist" data-id="${esc(p.id)}" data-d="-1" aria-label="Quitar asistencia">−</button><b class="num">${+d.asist[p.id] || 0}</b><button type="button" data-st="asist" data-id="${esc(p.id)}" data-d="1" aria-label="Sumar asistencia">+</button></span>` : ''}
+     <span class="row" style="gap:8px">${t ? `<span class="step">Gol<button type="button" data-st="goles" data-id="${esc(p.id)}" data-d="-1" aria-label="Quitar gol">${ic('menos')}</button><b class="num">${+d.goles[p.id] || 0}</b><button type="button" data-st="goles" data-id="${esc(p.id)}" data-d="1" aria-label="Sumar gol">${ic('mas')}</button></span>
+       <span class="step">Asist.<button type="button" data-st="asist" data-id="${esc(p.id)}" data-d="-1" aria-label="Quitar asistencia">${ic('menos')}</button><b class="num">${+d.asist[p.id] || 0}</b><button type="button" data-st="asist" data-id="${esc(p.id)}" data-d="1" aria-label="Sumar asistencia">${ic('mas')}</button></span>` : ''}
      <span class="seg"><button type="button" class="b" data-asig="A" data-id="${esc(p.id)}" aria-pressed="${!!t}">Jugó</button><button type="button" data-asig="" data-id="${esc(p.id)}" aria-pressed="${!t}">No</button></span></span></div>`; }).join('')}</div>
    <div class="row spread">${d.id ? `<button type="button" class="btn warn" data-act="del-match">Borrar partido</button>` : '<span></span>'}<button type="button" class="btn pri" data-act="save-match">Guardar partido</button></div></div>`;
 }
@@ -980,19 +987,19 @@ function matchSheet(id) {
   const mine = me ? S.misVotos.find(n => n.matchId === id) : null;
   const nv = +S.votantes[id] || 0;
   const fig = figuras(m);
-  const team = ids => `<div class="team"><h3><span>${NOSOTROS}</span><span class="num">${a} – ${b}</span></h3><ul>${ids.map(pid => `<li><span>${esc(pName(pid))}${fig.ids.includes(pid) ? ' <span class="me-tag">🐱 GATO</span>' : ''}</span><span class="small muted num">${+m.goles?.[pid] ? m.goles[pid] + ' G ' : ''}${+m.asist?.[pid] ? m.asist[pid] + ' A ' : ''}${np[pid] ? `<span class="badge-n">${fmt1(np[pid].avg)}</span>` : ''}</span></li>`).join('')}</ul></div>`;
+  const team = ids => `<div class="team"><div class="lbl2">Los que jugaron</div><ul>${ids.map(pid => `<li><span>${esc(pName(pid))}${fig.ids.includes(pid) ? ` <span class="me-tag">${ic('gato')}Gato</span>` : ''}</span><span class="small muted num">${+m.goles?.[pid] ? plural(+m.goles[pid], 'gol', 'goles') + ' ' : ''}${+m.asist?.[pid] ? +m.asist[pid] + ' asist. ' : ''}${np[pid] ? `<span class="badge-n">${fmt1(np[pid].avg)}</span>` : ''}</span></li>`).join('')}</ul></div>`;
   const votables = [...(m.equipoA || []), ...(m.equipoB || [])].filter(pid => pById(pid) && pid !== me?.id);
   myRates = Object.fromEntries(Object.entries(mine?.notas || {}).filter(([pid]) => votables.includes(pid)));
   rateCtx = { mid: id, votables, existia: !!mine };
   const puestas = votables.filter(pid => myRates[pid]);
-  openSheet(`<h2>${resultado(a, b)} <span class="num">${a} – ${b}</span></h2><div class="small" style="opacity:.85">vs ${esc(rivalDe(m))} · ${esc(fmtFecha(m.fecha, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}${m.lugar ? ' · ' + esc(m.lugar) : ''}</div>`, `
+  openSheet(`<h2>${resultado(a, b)} <span class="num">${a} – ${b}</span></h2><div class="small">Contra ${esc(rivalDe(m))}<br>${esc(fmtFecha(m.fecha, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }))}${m.lugar ? ', ' + esc(m.lugar) : ''}</div>`, `
    <div class="teams">${team(m.equipoA || [])}</div>
-   <p class="muted small" style="margin:0">Votaron ${nv}. Los votos son secretos: la nota de cada uno (el número amarillo) aparece cuando lo califican al menos ${S.minVotos}, así nadie puede adivinar qué puso otro. 🐱 El gato del partido es el de mejor nota.</p>
+   <p class="muted small" style="margin:0">Votaron ${nv}. Los votos son secretos: la nota de cada uno (el número amarillo) aparece cuando lo califican al menos ${S.minVotos}, así nadie puede adivinar qué puso otro. El gato del partido es el de mejor nota.</p>
    ${me && S.errorJugador === 'bloqueado' ? `<div class="note small">Tu PIN quedó bloqueado unos minutos por intentos fallidos. Vuelve a abrir el partido más rato para votar.</div>`
     : me && !jugo(id, me.id) ? `<div class="note small">Solo ponen notas los que jugaron este partido.</div>`
     : me && !votables.length ? '<p class="muted">No hay a quién ponerle nota.</p>'
-    : me ? `<div class="votar-cta"><button class="btn pri full grande" data-act="votar">${puestas.length ? '✏️ Cambiar mis notas' : '🐱 Votar a mis compañeros'}</button>
-      <p class="muted small" style="margin:6px 0 0">${puestas.length ? `Ya pusiste nota a ${puestas.length} de ${votables.length}: ${puestas.map(pid => `${esc(pName(pid))} <b class="num">${myRates[pid]}</b>`).join(' · ')}` : `Son ${votables.length} compañeros, uno por uno. Toma menos de un minuto. El de mejor promedio es el gato.`}</p></div>`
+    : me ? `<div class="votar-cta"><button class="btn pri full grande" data-act="votar">${puestas.length ? 'Cambiar mis notas' : 'Votar a mis compañeros'}</button>
+      <p class="muted small" style="margin:6px 0 0">${puestas.length ? `Ya pusiste nota a ${puestas.length} de ${votables.length}: ${puestas.map(pid => `${esc(pName(pid))} <b class="num">${myRates[pid]}</b>`).join(', ')}.` : `Son ${votables.length} compañeros, uno por uno. Toma menos de un minuto. El de mejor promedio es el gato.`}</p></div>`
     : `<div class="note cta small"><span>Para poner notas, primero elige tu jugador.</span><button class="btn pri" data-act="quien">Elegir</button></div>`}
    <div class="row"><button class="btn" data-act="edit-match" data-id="${esc(id)}">Editar partido</button></div>`, { type: 'mview', id });
 }
@@ -1001,23 +1008,23 @@ let pasoVoto = 0, alResumen = false; // alResumen: se entró a corregir a uno de
 function votoSheet(i = 0) {
   const m = S.matches.find(x => x.id === rateCtx?.mid); if (!m) return;
   const ids = rateCtx.votables, n = ids.length; pasoVoto = Math.max(0, Math.min(i, n));
-  const barra = `<div class="voto-barra"><i style="width:${Math.round(pasoVoto / n * 100)}%"></i></div>`;
+  const barra = `<div class="voto-barra"><i style="transform:scaleX(${(pasoVoto / n).toFixed(3)})"></i></div>`;
   if (pasoVoto === n) { // resumen
     const listas = ids.filter(pid => myRates[pid]).length;
-    openSheet(`<h2>Tus notas</h2><div class="small" style="opacity:.85">vs ${esc(rivalDe(m))} · ${listas} de ${n} con nota</div>`, `${barra}
+    openSheet(`<h2>Tus notas</h2><div class="small">Contra ${esc(rivalDe(m))}, ${listas} de ${n} con nota</div>`, `${barra}
       <div class="lista">${ids.map((pid, k) => `<button class="it" data-paso="${k}"><span class="pname">${esc(pName(pid))}</span><span class="nota-res num">${myRates[pid] || '–'}</span></button>`).join('')}</div>
       <p class="muted small" style="margin:8px 0">Toca a alguien para cambiar su nota. Los que quedan con "–" no cuentan. Tus notas son secretas.</p>
       <button class="btn pri full grande" data-act="save-rates">Guardar mis notas</button>`, { type: 'voto' });
     return;
   }
   const pid = ids[pasoVoto], p = pById(pid) || {}, puesto = posDe(m, pid), g = +m.goles?.[pid] || 0, a = +m.asist?.[pid] || 0, cur = +myRates[pid] || 0;
-  const hizo = [g ? `⚽ ${g} gol${g > 1 ? 'es' : ''}` : '', a ? `🅰️ ${a} asistencia${a > 1 ? 's' : ''}` : '', puesto ? `${POS_ICO[puesto]} ${POS[puesto]}` : ''].filter(Boolean).join(' · ');
-  openSheet(`<h2>Votar · ${pasoVoto + 1} de ${n}</h2><div class="small" style="opacity:.85">vs ${esc(rivalDe(m))} · ${esc(fmtFecha(m.fecha))}</div>`, `${barra}
-    <div class="voto-jugador"><div class="jug carta grande-carta"><span class="c-nota num">${cur || '?'}</span><span class="c-pos">${puesto ? POS_CORTO[puesto] : ''}</span><span class="c-nom">${esc(pName(pid))}</span></div>
-      <div><div class="voto-nombre">${esc(p.apodo || p.nombre || '')}${p.parche ? ' <span class="ptag parche">PARCHE</span>' : ''}</div><div class="muted small">${hizo || 'Sin goles ni asistencias'}</div></div></div>
+  const hizo = [puesto ? POS[puesto] : '', g ? plural(g, 'gol', 'goles') : '', a ? plural(a, 'asistencia') : ''].filter(Boolean).join(', ');
+  openSheet(`<h2>Votar <span class="num">${pasoVoto + 1} de ${n}</span></h2><div class="small">Contra ${esc(rivalDe(m))}, ${esc(fmtFecha(m.fecha))}</div>`, `${barra}
+    <div class="voto-jugador">${polera(p)}
+      <div><div class="voto-nombre">${esc(p.apodo || p.nombre || '')}${p.parche ? ' <span class="ptag parche">Parche</span>' : ''}</div><div class="muted small">${hizo || 'Sin goles ni asistencias'}</div></div></div>
     <p class="voto-pregunta">¿Qué nota le pones? <span class="muted small">${cur ? '(toca la misma para quitarla)' : ''}</span></p>
-    <div class="voto-numeros">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(k => `<button type="button" class="vn${k >= 8 ? ' alta' : k <= 4 ? ' baja' : ''}" data-nota="${k}" aria-pressed="${cur === k}">${k}</button>`).join('')}</div>
-    <div class="row spread" style="margin-top:10px"><button class="btn" data-paso="${pasoVoto - 1}" ${pasoVoto ? '' : 'disabled'}>← Atrás</button><button class="btn" data-paso="${alResumen ? n : pasoVoto + 1}">${alResumen ? 'Volver al resumen' : cur ? 'Siguiente →' : 'Saltar →'}</button></div>`, { type: 'voto' });
+    <div class="voto-numeros">${[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(k => `<button type="button" class="vn" data-nota="${k}" aria-pressed="${cur === k}">${k}</button>`).join('')}</div>
+    <div class="row spread" style="margin-top:10px"><button class="btn" data-paso="${pasoVoto - 1}" ${pasoVoto ? '' : 'disabled'}>${ic('izq')}Atrás</button><button class="btn" data-paso="${alResumen ? n : pasoVoto + 1}">${alResumen ? 'Volver al resumen' : (cur ? 'Siguiente' : 'Saltar') + ic('der')}</button></div>`, { type: 'voto' });
 }
 function abrirVoto() {
   const me = myPlayer();
@@ -1031,7 +1038,7 @@ async function saveRates() {
   const notas = Object.fromEntries(Object.entries(myRates).filter(([pid, n]) => +n >= 1 && +n <= 10 && rateCtx.votables.includes(pid)));
   const vacio = !Object.keys(notas).length;
   if (vacio && !rateCtx.existia) { toast('Pon al menos una nota'); return; }
-  const r = await accion('votar', { p_match: rateCtx.mid, p_notas: notas }, vacio ? 'Borraste tus notas de este partido' : 'Notas guardadas. ¡El de mejor promedio es el gato! 🐱');
+  const r = await accion('votar', { p_match: rateCtx.mid, p_notas: notas }, vacio ? 'Borraste tus notas de este partido' : 'Notas guardadas. El de mejor promedio es el gato.');
   if (r) closeSheet();
 }
 
@@ -1077,9 +1084,9 @@ document.addEventListener('click', async e => {
   if (!t) return;
   const ds = t.dataset;
   if (t.classList.contains('tab')) { S.view = ds.v; try { localStorage.setItem('favoritos-vista', S.view); } catch {} render(); window.scrollTo(0, 0); return; }
-  if (ds.sort) { S.sort = ds.sort; render(); return; }
+  if (ds.ir) { S.view = ds.ir; try { localStorage.setItem('favoritos-vista', S.view); } catch {} render(); window.scrollTo(0, 0); return; }
+  if (ds.sort) { S.sort = ds.sort; render(); { const t = $('.tbl-wrap'); if (t) t.scrollLeft = 0; } return; }
   if (ds.rpos !== undefined) { S.rankPos = ds.rpos; render(); return; }
-  if (ds.psort) { S.posSort = ds.psort; render(); return; }
   if (ds.aviso) { try { localStorage.setItem('favoritos-aviso-' + ds.aviso, '1'); } catch {} render(); return; }
   if (ds.fmt) { const f = alin()?.formacion || formElegida; if (f[0] !== ds.fmt) cambiarFormacion(Object.keys(FORMACIONES).find(k => k[0] === ds.fmt)); return; }
   if (ds.form) { if (ds.form !== (alin()?.formacion || formElegida)) cambiarFormacion(ds.form); return; }
@@ -1157,6 +1164,7 @@ document.addEventListener('click', async e => {
 document.addEventListener('change', e => {
   if (e.target.id === 'cmp-a') { compararSheet(e.target.value, sheetCtx.b); return; }
   if (e.target.id === 'cmp-b') { compararSheet(sheetCtx.a, e.target.value); return; }
+  if (e.target.id === 'orden') { if (S.rankPos) S.posSort = e.target.value; else S.sort = e.target.value; render(); const t = $('.tbl-wrap'); if (t) t.scrollLeft = 0; return; }
   if (e.target.id === 'periodo') { S.periodo = e.target.value; render(); }
 });
 document.addEventListener('input', e => {
@@ -1275,7 +1283,7 @@ async function revisarVersion() {
 setInterval(() => { if (document.visibilityState === 'visible') revisarVersion(); }, 5 * 60000);
 
 async function boot() {
-  const v = document.getElementById('version'); if (v) v.textContent = '· Versión ' + VERSION.slice(1);
+  document.querySelectorAll('.tab').forEach(t => t.insertAdjacentHTML('afterbegin', ic(t.dataset.v + '_l', 'linea') + ic(t.dataset.v, 'lleno')));
   revisarVersion();
   try { const v = localStorage.getItem('favoritos-vista'); if (VISTAS.includes(v)) S.view = v; } catch {}
   const ver = new URLSearchParams(location.search).get('ver'); // abrió desde un aviso

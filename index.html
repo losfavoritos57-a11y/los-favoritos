@@ -2,10 +2,10 @@
 <html lang="es-CL">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>Los Favoritos</title>
 <meta name="description" content="Tabla, goles y notas de la pichanga de Los Favoritos.">
-<meta name="theme-color" content="#1E6A3D">
+<meta name="theme-color" content="#0F4D2E">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -15,20 +15,14 @@
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;700;800&family=Figtree:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..900&display=swap">
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
 <header class="band">
   <div class="wrap">
-    <div class="brand">
-      <h1>Los Favoritos</h1>
-      <p>Tabla, goles y notas de la pichanga <span id="version" class="version"></span></p>
-    </div>
-    <div class="band-side">
-      <button class="cuenta" id="btn-cuenta" data-act="cuenta" hidden></button>
-      <div class="prox" id="prox-band" hidden></div>
-    </div>
+    <div class="marca"><h1>Los Favoritos</h1><button class="cuenta" id="btn-cuenta" data-act="cuenta" hidden></button></div>
+    <button class="prox" id="prox-band" data-ir="proxima" hidden></button>
   </div>
 </header>
 <nav class="tabs" id="nav" aria-label="Secciones" hidden>
