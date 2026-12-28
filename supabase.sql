@@ -245,7 +245,8 @@ begin
         begin j := r.content::jsonb->'llaves'; exception when others then j := null; end;
         if char_length(j->>'publica') = 87 and char_length(j->>'privada') = 43 then
           update public.push_config set publica = j->>'publica', privada = j->>'privada', pedido = null where id = 1;
-          delete from net._http_response where id = c.pedido; -- que la llave privada no quede copiada ahí
+          begin delete from net._http_response where id = c.pedido; -- que la llave privada no quede copiada ahí
+          exception when insufficient_privilege then null; end; -- igual se borra sola a las horas
           return;
         end if;
       end if;

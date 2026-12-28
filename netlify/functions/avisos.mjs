@@ -65,7 +65,7 @@ export default async function handler(req) {
       const origen = new URL(e.endpoint).origin;
       const Authorization = await (firmas[origen] ??= firmar(origen, sitio, d.llaves));
       const body = await cifrar(JSON.stringify({ titulo: e.titulo, cuerpo: e.cuerpo, ver: e.ver, tag: e.tag }), e.p256dh, e.auth);
-      const r = await fetch(e.endpoint, { method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(8000),
+      const r = await fetch(e.endpoint, { method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(6000),
         headers: { Authorization, 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream', TTL: '43200', Urgency: 'high' } });
       if (r.ok) enviados++;
       else { fallidos++; if (r.status === 404 || r.status === 410) muertas.push(e.endpoint); } // desinstaló la app o apagó los avisos

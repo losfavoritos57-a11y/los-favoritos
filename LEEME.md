@@ -23,4 +23,4 @@ App instalable (PWA) de la pichanga: plantel, partidos, goles, notas, ranking y 
 
 - La base de datos revisa cada minuto (`priv.push_tick`, con pg_cron) si hay algo que avisar y se lo pasa a `netlify/functions/avisos.mjs`, que lo envía.
 - Las llaves se crean solas la primera vez y quedan solo en la base de datos. No hay que copiar nada.
-- Si cambia la dirección del sitio, hay que cambiarla también en `priv.push_tick`.
+- Si cambia o se borra el sitio de Netlify, hay que cambiar la dirección de inmediato (ahí se mandan las llaves) en `priv.push_tick`.
