@@ -1,7 +1,7 @@
 import { CONFIG } from './config.js';
 import { ic } from './icons.js';
 
-const VERSION = 'v25'; // subirla junto con CACHE en sw.js y version.json en cada publicación
+const VERSION = 'v26'; // subirla junto con CACHE en sw.js y version.json en cada publicación
 const POS = { POR: 'Arquero', DEF: 'Defensa', MED: 'Volante', DEL: 'Delantero' };
 const POS_CORTO = { POR: 'Arq', DEF: 'Def', MED: 'Vol', DEL: 'Del' };
 const NOSOTROS = 'Los Favoritos';
@@ -887,6 +887,20 @@ async function verPapelera(seguir) { // seguir: solo si no la cerraron mientras 
     ${ps.length ? `<div class="lista">${ps.map(m => `<div class="it"><span><span class="num">${esc(fmtFecha(m.fecha, { day: 'numeric', month: 'short', year: 'numeric' }))} <strong>${+m.golesA}-${+m.golesB}</strong> vs ${esc(rivalDe(m))}</span> <span class="muted small">${esc(m.lugar || '')}</span></span><button class="btn" data-act="restaurar" data-id="${esc(m.id)}">Recuperar</button></div>`).join('')}</div>` : '<p class="muted" style="margin:0">No hay partidos borrados.</p>'}
     <p class="hint">Todo se recupera como estaba: los jugadores con su PIN y sus estadísticas, y los partidos con sus notas.</p>`, { type: 'papelera' });
 }
+// Eliminar pide la clave ahí mismo a quien todavía no entró como administrador.
+function eliminarSheet(id) {
+  const p = pById(id); if (!p) return; const n = esc(p.apodo || p.nombre);
+  openSheet(`<h2>Eliminar a ${n}</h2>`, `<form id="f-eliminar" class="stack">
+    <p style="margin:0">Sale del plantel, del ranking y de los avisos. Los partidos que jugó no cambian, y se puede recuperar en Tu cuenta, Papelera.</p>
+    <div class="field"><label for="adm-del">Clave de administrador</label><input id="adm-del" type="password" autocomplete="current-password" required></div>
+    <button class="btn warn full" type="submit">Eliminar ${p.parche ? 'parche' : 'jugador'}</button>
+    <p class="hint" style="margin:0">No es la clave del grupo ni tu PIN: es la que se creó al configurar la app. Se usa solo para esto y no queda guardada.</p></form>`, { type: 'eliminar', id });
+}
+// Con "clave" se usa solo en esta llamada: no se guarda en el celular.
+async function eliminarJugador(id, clave) {
+  const hoja = sheetCtx;
+  if (await accion('borrar_jugador', { p_id: id, ...(clave ? { a: { ...auth(), admin: clave } } : {}) }, 'Eliminado. El administrador lo puede recuperar en la papelera.') && sheetCtx === hoja) closeSheet();
+}
 async function activarAdmin() {
   const clave = $('#adm-in').value;
   let r;
@@ -960,7 +974,7 @@ function playerSheet(id) {
     ${S.players.length > 1 ? `<button class="btn full" data-act="comparar" data-id="${esc(id)}">Comparar con otro jugador</button>` : ''}
     ${vLogros(id, s)}
     <div><div class="lbl2">Últimos partidos</div>${rows || '<p class="muted">Todavía no juega ningún partido cargado.</p>'}</div>
-    ${puedeEditar ? `<div class="row"><button class="btn" data-act="edit-player" data-id="${esc(id)}">Editar datos${esAdmin() ? ' o PIN' : ''}</button>${esAdmin() ? `<button class="btn warn" data-act="del-player" data-id="${esc(id)}">Eliminar jugador</button>` : ''}</div>${esAdmin() ? '<p class="hint" style="margin:0">Si lo eliminas, sale del plantel, del ranking y de los avisos. Los partidos que jugó no cambian, y lo puedes recuperar en Tu cuenta, Papelera.</p>' : ''}` : ''}`, { type: 'pview', id });
+    <div class="row">${puedeEditar ? `<button class="btn" data-act="edit-player" data-id="${esc(id)}">Editar datos${esAdmin() ? ' o PIN' : ''}</button>` : ''}<button class="btn warn" data-act="del-player" data-id="${esc(id)}">Eliminar ${p.parche ? 'parche' : 'jugador'}</button></div>${esAdmin() ? '<p class="hint" style="margin:0">Si lo eliminas, sale del plantel, del ranking y de los avisos. Los partidos que jugó no cambian, y lo puedes recuperar en Tu cuenta, Papelera.</p>' : ''}`, { type: 'pview', id });
 }
 
 /* formulario de partido */
@@ -1178,8 +1192,9 @@ document.addEventListener('click', async e => {
     case 'restaurar-jugador': once(async () => { if (await accion('restaurar_jugador', { p_id: ds.id }, 'Jugador recuperado')) { await plegar(t.closest('.it')); verPapelera(true); } }); break;
     case 'edit-player': playerForm(pById(ds.id)); break;
     case 'del-player':
+      if (!esAdmin()) { eliminarSheet(ds.id); return; }
       if (armedDel !== t) { arm(t, '¿Seguro? Toca otra vez'); return; }
-      disarm(); once(async () => { if (await accion('borrar_jugador', { p_id: ds.id }, 'Jugador eliminado. Lo puedes recuperar en la papelera.')) closeSheet(); }); break;
+      disarm(); once(() => eliminarJugador(ds.id)); break;
     case 'new-match': if (necesitaJugador()) matchForm(null); break;
     case 'edit-match': if (necesitaJugador()) matchForm(S.matches.find(m => m.id === ds.id)); break;
     case 'save-match': once(saveMatch); break;
@@ -1232,6 +1247,7 @@ document.addEventListener('submit', async e => {
   else if (id === 'f-prox') once(saveProx);
   else if (id === 'f-pin') once(entrarJugador);
   else if (id === 'f-admin') once(activarAdmin);
+  else if (id === 'f-eliminar') once(() => eliminarJugador(sheetCtx.id, $('#adm-del').value));
   else if (id === 'f-claves') once(guardarClaves);
   else if (id === 'f-grupo') once(entrarGrupo);
   else if (id === 'f-setup') once(configurar);
