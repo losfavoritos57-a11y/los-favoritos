@@ -104,7 +104,7 @@ main > .sec-h:not(:first-child){margin-top:14px}
 .note.cta > .ic{width:26px;height:26px;color:var(--marca)}
 .note.cta > span:first-child{grid-column:1/3}
 .note.cta .row{flex-wrap:nowrap;gap:2px}
-.note.cta strong{display:block}
+.note.cta strong:first-child{display:block}
 .note.cta .hint{display:block;margin-top:6px}
 .note.cta.instalar{display:flex;flex-wrap:wrap;gap:12px}
 .note.cta.instalar .row{gap:8px}

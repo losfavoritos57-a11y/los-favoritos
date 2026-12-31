@@ -33,6 +33,9 @@ create table if not exists public.players (
 );
 -- Parche: jugador esporádico. No entra a la app (su PIN es al azar), pero juega, recibe notas y tiene estadísticas.
 alter table public.players add column if not exists parche boolean not null default false;
+-- Eliminado: sale del plantel, del ranking y de los avisos y no puede entrar, pero los partidos que jugó
+-- no cambian. El administrador lo puede recuperar.
+alter table public.players add column if not exists eliminado timestamptz;
 
 create table if not exists public.matches (
   id uuid primary key default gen_random_uuid(),
@@ -199,7 +202,7 @@ begin
 
   if coalesce(a->>'jugador', '') <> '' then
     begin pid := (a->>'jugador')::uuid; exception when others then pid := null; end;
-    select pin_hash into h from public.players where id = pid;
+    select pin_hash into h from public.players where id = pid and eliminado is null;
     if h is null then return jsonb_build_object('ok', false, 'error', 'jugador'); end if;
     v := priv.revisar('p:' || pid, a->>'pin', h, 5, 15);
     -- el administrador no queda sin herramientas si le bloquean el PIN de su jugador
@@ -374,7 +377,10 @@ begin
       from public.notas where yo is not null and rater = yo), '[]'),
     'players', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'nombre', nombre, 'apodo', apodo,
         'posicion', posicion, 'posicion2', posicion2, 'numero', numero, 'pie', pie, 'parche', parche, 'creado', creado) order by creado)
-      from public.players), '[]'),
+      from public.players where eliminado is null), '[]'),
+    -- solo para mostrar su nombre en los partidos que jugaron
+    'eliminados', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'nombre', nombre, 'apodo', apodo, 'posicion', posicion,
+        'numero', numero, 'parche', parche)) from public.players where eliminado is not null), '[]'),
     'matches', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'fecha', fecha, 'lugar', lugar,
         'equipoA', to_jsonb(equipo_a), 'equipoB', to_jsonb(equipo_b), 'golesA', goles_a, 'golesB', goles_b,
         'goles', goles, 'asist', asist, 'mvp', mvp, 'posiciones', posiciones, 'rival', rival, 'creado', extract(epoch from creado) * 1000))
@@ -399,7 +405,7 @@ begin
     if not (au->>'ok')::boolean then return au; end if;
   end if;
   if not priv.pin_valido(p_pin) then return jsonb_build_object('ok', false, 'error', 'pin_formato'); end if;
-  if (select count(*) from public.players) >= 60 then return jsonb_build_object('ok', false, 'error', 'lleno'); end if;
+  if (select count(*) from public.players where eliminado is null) >= 60 then return jsonb_build_object('ok', false, 'error', 'lleno'); end if;
   insert into public.players (nombre, apodo, posicion, posicion2, numero, pie, pin_hash)
   values (trim(d->>'nombre'), trim(coalesce(d->>'apodo', '')), coalesce(d->>'posicion', ''), coalesce(d->>'posicion2', ''),
     nullif(d->>'numero', '')::int, coalesce(d->>'pie', ''), crypt(p_pin, gen_salt('bf')))
@@ -416,7 +422,7 @@ declare au jsonb; nid uuid;
 begin
   au := priv.auth(a, true);
   if not (au->>'ok')::boolean then return au; end if;
-  if (select count(*) from public.players) >= 60 then return jsonb_build_object('ok', false, 'error', 'lleno'); end if;
+  if (select count(*) from public.players where eliminado is null) >= 60 then return jsonb_build_object('ok', false, 'error', 'lleno'); end if;
   insert into public.players (nombre, apodo, posicion, posicion2, numero, pie, pin_hash, parche)
   values (trim(d->>'nombre'), trim(coalesce(d->>'apodo', '')), coalesce(d->>'posicion', ''), coalesce(d->>'posicion2', ''),
     nullif(d->>'numero', '')::int, coalesce(d->>'pie', ''), crypt(gen_random_uuid()::text, gen_salt('bf')), true)
@@ -433,6 +439,9 @@ declare au jsonb;
 begin
   au := priv.auth(a, true);
   if not (au->>'ok')::boolean then return au; end if;
+  if exists (select 1 from public.players where id = p_id and eliminado is not null) then
+    return jsonb_build_object('ok', false, 'error', 'eliminado');
+  end if;
   if not (au->>'admin')::boolean and (au->>'jugador')::uuid is distinct from p_id
     and not exists (select 1 from public.players where id = p_id and parche) then
     return jsonb_build_object('ok', false, 'error', 'no_es_tuyo');
@@ -451,7 +460,7 @@ begin
     posicion = coalesce(d->>'posicion', ''), posicion2 = coalesce(d->>'posicion2', ''),
     numero = nullif(d->>'numero', '')::int, pie = coalesce(d->>'pie', ''),
     pin_hash = case when coalesce(p_pin_nuevo, '') <> '' then crypt(p_pin_nuevo, gen_salt('bf')) else pin_hash end
-  where id = p_id;
+  where id = p_id and eliminado is null;
   if not found then return jsonb_build_object('ok', false, 'error', 'jugador'); end if;
   if coalesce(p_pin_nuevo, '') <> '' then delete from public.intentos where clave = 'p:' || p_id; end if;
   return jsonb_build_object('ok', true);
@@ -459,7 +468,7 @@ exception when check_violation or invalid_text_representation or not_null_violat
   return jsonb_build_object('ok', false, 'error', 'datos');
 end $$;
 
--- Borrar jugador: solo el administrador, y solo si no ha jugado partidos.
+-- Borrar jugador: solo el administrador, aunque haya jugado partidos. Queda en la papelera.
 create or replace function public.borrar_jugador(a jsonb, p_id uuid) returns jsonb
 language plpgsql security definer set search_path = public, extensions, pg_temp as $$
 declare au jsonb;
@@ -467,13 +476,22 @@ begin
   au := priv.auth(a, true);
   if not (au->>'ok')::boolean then return au; end if;
   if not (au->>'admin')::boolean then return jsonb_build_object('ok', false, 'error', 'solo_admin'); end if;
-  if exists (select 1 from public.matches where borrado is null and (p_id = any(equipo_a) or p_id = any(equipo_b))) then
-    return jsonb_build_object('ok', false, 'error', 'tiene_partidos');
-  end if;
-  if exists (select 1 from public.matches where p_id = any(equipo_a) or p_id = any(equipo_b)) then
-    return jsonb_build_object('ok', false, 'error', 'en_papelera');
-  end if;
-  delete from public.players where id = p_id;
+  update public.players set eliminado = now() where id = p_id and eliminado is null;
+  if not found then return jsonb_build_object('ok', false, 'error', 'eliminado'); end if;
+  delete from public.anotados where player_id = p_id;
+  delete from public.push_subs where player_id = p_id;
+  return jsonb_build_object('ok', true);
+end $$;
+
+create or replace function public.restaurar_jugador(a jsonb, p_id uuid) returns jsonb
+language plpgsql security definer set search_path = public, extensions, pg_temp as $$
+declare au jsonb;
+begin
+  au := priv.auth(a, true);
+  if not (au->>'ok')::boolean then return au; end if;
+  if not (au->>'admin')::boolean then return jsonb_build_object('ok', false, 'error', 'solo_admin'); end if;
+  if (select count(*) from public.players where eliminado is null) >= 60 then return jsonb_build_object('ok', false, 'error', 'lleno'); end if;
+  update public.players set eliminado = null where id = p_id;
   return jsonb_build_object('ok', true);
 end $$;
 
@@ -545,7 +563,7 @@ begin
   return jsonb_build_object('ok', true);
 end $$;
 
--- Papelera: solo el administrador la ve y recupera partidos.
+-- Papelera: solo el administrador la ve y recupera partidos y jugadores.
 create or replace function public.papelera(a jsonb) returns jsonb
 language plpgsql security definer set search_path = public, extensions, pg_temp as $$
 declare au jsonb;
@@ -555,7 +573,9 @@ begin
   if not (au->>'admin')::boolean then return jsonb_build_object('ok', false, 'error', 'solo_admin'); end if;
   return jsonb_build_object('ok', true, 'partidos', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'fecha', fecha,
     'lugar', lugar, 'rival', rival, 'golesA', goles_a, 'golesB', goles_b, 'borrado', borrado) order by borrado desc)
-    from public.matches where borrado is not null), '[]'));
+    from public.matches where borrado is not null), '[]'),
+    'jugadores', coalesce((select jsonb_agg(jsonb_build_object('id', id, 'nombre', nombre, 'apodo', apodo, 'eliminado', eliminado) order by eliminado desc)
+    from public.players where eliminado is not null), '[]'));
 end $$;
 
 create or replace function public.restaurar_partido(a jsonb, p_id uuid) returns jsonb
@@ -607,6 +627,8 @@ begin
   au := priv.auth(a, true);
   if not (au->>'ok')::boolean then return au; end if;
   if p_voy then
+    perform 1 from public.players where id = p_player and eliminado is null for share; -- que no lo eliminen justo ahora
+    if not found then return jsonb_build_object('ok', false, 'error', 'eliminado'); end if;
     insert into public.anotados (player_id) values (p_player) on conflict do nothing;
   else
     delete from public.anotados where player_id = p_player;
@@ -778,7 +800,7 @@ revoke all on function public.configurar(text, text), public.configurado(), publ
   public.votar(jsonb, uuid, jsonb, uuid), public.anotar(jsonb, uuid, boolean), public.vaciar_anotados(jsonb),
   public.guardar_proxima(jsonb, jsonb), public.ping(),
   public.papelera(jsonb), public.restaurar_partido(jsonb, uuid), public.cambiar_claves(jsonb, text, text),
-  public.registro(jsonb, boolean), public.respaldo(jsonb), public.guardar_alineacion(jsonb, jsonb), public.crear_parche(jsonb, jsonb),
+  public.registro(jsonb, boolean), public.respaldo(jsonb), public.guardar_alineacion(jsonb, jsonb), public.crear_parche(jsonb, jsonb), public.restaurar_jugador(jsonb, uuid),
   public.push_suscribir(jsonb, jsonb), public.push_baja(jsonb, text) from public;
 grant execute on function public.configurar(text, text), public.configurado(), public.entrar(jsonb),
   public.estado(jsonb), public.crear_jugador(jsonb, jsonb, text), public.editar_jugador(jsonb, uuid, jsonb, text),
@@ -786,7 +808,7 @@ grant execute on function public.configurar(text, text), public.configurado(), p
   public.votar(jsonb, uuid, jsonb, uuid), public.anotar(jsonb, uuid, boolean), public.vaciar_anotados(jsonb),
   public.guardar_proxima(jsonb, jsonb), public.ping(),
   public.papelera(jsonb), public.restaurar_partido(jsonb, uuid), public.cambiar_claves(jsonb, text, text),
-  public.registro(jsonb, boolean), public.respaldo(jsonb), public.guardar_alineacion(jsonb, jsonb), public.crear_parche(jsonb, jsonb),
+  public.registro(jsonb, boolean), public.respaldo(jsonb), public.guardar_alineacion(jsonb, jsonb), public.crear_parche(jsonb, jsonb), public.restaurar_jugador(jsonb, uuid),
   public.push_suscribir(jsonb, jsonb), public.push_baja(jsonb, text) to anon;
 
 -- ---------- reloj de los avisos ----------

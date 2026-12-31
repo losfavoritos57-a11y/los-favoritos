@@ -1,14 +1,14 @@
 import { CONFIG } from './config.js';
 import { ic } from './icons.js';
 
-const VERSION = 'v22'; // subirla junto con CACHE en sw.js y version.json en cada publicación
+const VERSION = 'v23'; // subirla junto con CACHE en sw.js y version.json en cada publicación
 const POS = { POR: 'Arquero', DEF: 'Defensa', MED: 'Volante', DEL: 'Delantero' };
 const POS_CORTO = { POR: 'Arq', DEF: 'Def', MED: 'Vol', DEL: 'Del' };
 const NOSOTROS = 'Los Favoritos';
 const rivalDe = m => m.rival || 'Rival';
 const resultado = (a, b) => a > b ? 'Ganamos' : a < b ? 'Perdimos' : 'Empatamos';
 const VISTAS = ['ranking', 'partidos', 'plantel', 'proxima'];
-const S = { players: [], matches: [], notasRes: [], figuraRes: [], votantes: {}, misVotos: [], minVotos: 3, registroAbierto: true, anotados: [], proxima: null, cargado: false, sinRed: false,
+const S = { players: [], eliminados: [], matches: [], notasRes: [], figuraRes: [], votantes: {}, misVotos: [], minVotos: 3, registroAbierto: true, anotados: [], proxima: null, cargado: false, sinRed: false,
   view: 'ranking', sort: 'pts', rankPos: '', posSort: 'nota', periodo: '', verRivales: false, pushClave: null, pantalla: 'cargando' };
 
 /* ---------- sesión (queda guardada solo en este celular) ---------- */
@@ -44,11 +44,10 @@ const ERRORES = {
   datos: 'Algún dato no es válido. Revísalo.',
   equipos: 'Marca a los que jugaron.',
   goles: 'Hay más goles de jugadores que goles nuestros en el marcador.',
-  tiene_partidos: 'No se puede borrar: ya jugó partidos.',
-  en_papelera: 'No se puede borrar: aparece en un partido de la papelera.',
   solo_admin: 'Eso lo puede hacer solo el administrador.',
   no_es_tuyo: 'Solo puedes editar tu propia ficha.',
   lleno: 'Ya hay 60 jugadores. No caben más.',
+  eliminado: 'Ese jugador ya fue eliminado.',
   partido: 'Ese partido ya no existe.',
   no_jugaste: 'Solo votan los que jugaron ese partido.',
   jugador: 'Ese jugador ya no existe.',
@@ -81,7 +80,7 @@ async function refrescar() {
   catch { S.sinRed = true; render(); return; }
   S.sinRed = false;
   if (!r.ok) { manejarError(r.error); return; }
-  S.players = r.players || []; S.matches = r.matches || [];
+  S.players = r.players || []; S.eliminados = r.eliminados || []; S.matches = r.matches || [];
   S.notasRes = r.notasRes || []; S.figuraRes = r.figuraRes || []; S.votantes = r.votantes || {}; S.misVotos = r.misVotos || [];
   S.minVotos = r.minVotos || 3; S.registroAbierto = r.registroAbierto !== false; S.pushClave = r.pushClave || null;
   S.anotados = r.anotados || []; S.proxima = r.proxima || null; S.cargado = true;
@@ -99,7 +98,9 @@ async function refrescar() {
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pById = id => S.players.find(p => p.id === id);
-const pName = id => { const p = pById(id); return p ? (p.apodo || p.nombre) : '(eliminado)'; };
+// Los eliminados no salen en listas ni rankings, pero siguen en los partidos que jugaron.
+const conocido = id => pById(id) || S.eliminados.find(p => p.id === id);
+const pName = id => { const p = conocido(id); return p ? (p.apodo || p.nombre) : '(eliminado)'; };
 const myPlayer = () => SES.jugador ? pById(SES.jugador) : null;
 const ymd = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 const today = () => ymd(new Date());
@@ -121,7 +122,7 @@ function jugo(mid, id) { const m = S.matches.find(x => x.id === mid); return !!m
 // Si empatan en nota, gana quien sumó más goles + asistencias; si siguen empatados, son gatos todos.
 // Los partidos sin notas usan el elegido al cargarlos (versiones viejas).
 function figuras(m) {
-  const np = notasPartido(m.id), ids = Object.keys(np).filter(pById);
+  const np = notasPartido(m.id), ids = Object.keys(np).filter(conocido);
   if (!ids.length) return { ids: m.mvp ? [m.mvp] : [] };
   const k = id => [Math.round(np[id].avg * 100), (+m.goles?.[id] || 0) + (+m.asist?.[id] || 0)];
   const mejor = (x, y) => x[0] - y[0] || x[1] - y[1];
@@ -146,12 +147,12 @@ function stats(ms = S.matches) {
     for (const id of figuras(m).ids) P(id).mvp++;
   }
   const ids = ms === S.matches ? null : new Set(ms.map(m => m.id));
-  for (const n of S.notasRes) if (pById(n.id) && (!ids || ids.has(n.matchId))) { const s = P(n.id); s.ns += +n.suma || 0; s.nc += +n.n || 0; s.pn++; }
+  for (const n of S.notasRes) if (conocido(n.id) && (!ids || ids.has(n.matchId))) { const s = P(n.id); s.ns += +n.suma || 0; s.nc += +n.n || 0; s.pn++; }
   for (const s of Object.values(st)) { s.pts = 3 * s.pg + s.pe; s.rend = s.pj ? s.pts / (3 * s.pj) : 0; s.nota = s.nc ? s.ns / s.nc : null; s.forma = s.forma.slice(-5); }
   return st;
 }
 // Puesto de alguien en un partido: el anotado ese día o, si falta, el de su ficha.
-const posDe = (m, id) => m.posiciones?.[id] || pById(id)?.posicion || '';
+const posDe = (m, id) => m.posiciones?.[id] || conocido(id)?.posicion || '';
 function statsPos(pos, ms = S.matches) {
   const st = {}, P = id => st[id] ??= { pj: 0, pg: 0, pe: 0, pp: 0, g: 0, a: 0, gc: 0, vallas: 0, ns: 0, nc: 0 };
   const notas = {}; for (const n of S.notasRes) (notas[n.matchId] ??= {})[n.id] = n;
@@ -453,7 +454,9 @@ function carrera(p) {
   const min = Math.max(1, Math.ceil(nn / 2));
   const st = stats(ms), k = s => [Math.round(s.nota * 10), s.mvp, s.g + s.a]; // a 1 decimal, como se ve en pantalla
   const cmp = (x, y) => { for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] - y[i]; return 0; };
-  const lista = Object.entries(st).filter(([id, s]) => pById(id) && s.nota != null && s.pn >= min)
+  // un mes o año ya terminado conserva a su gato aunque después lo eliminen
+  const cerrado = p.slice(1) < today().slice(0, p.length - 1);
+  const lista = Object.entries(st).filter(([id, s]) => (cerrado ? conocido(id) : pById(id)) && s.nota != null && s.pn >= min)
     .map(([id, s]) => ({ id, nota: s.nota, pn: s.pn, k: k(s) })).sort((a, b) => cmp(b.k, a.k));
   return { lista, min, nn, st, cmp };
 }
@@ -786,8 +789,8 @@ function cuentaSheet() {
       <div><div class="lbl2">Jugador</div><p style="margin:4px 0 8px">${me ? `Entraste como <strong>${esc(me.apodo || me.nombre)}</strong>.` : 'Todavía no eliges tu jugador.'}</p>
         <div class="row">${me ? `<button class="btn" data-act="edit-player" data-id="${esc(me.id)}">Editar mi ficha o PIN</button><button class="btn" data-act="salir-jugador">Cambiar de jugador</button>` : `<button class="btn pri" data-act="quien">Elegir mi jugador</button>`}</div></div>
       <div><div class="lbl2">Administrador</div>
-        ${esAdmin() ? `<p style="margin:4px 0 8px">Estás en modo administrador: puedes editar cualquier ficha, cambiar PIN y borrar jugadores.</p>
-          <div class="row"><button class="btn" data-act="respaldo">Descargar respaldo</button><button class="btn" data-act="papelera">Papelera de partidos</button><button class="btn" data-act="claves">Cambiar claves</button></div>
+        ${esAdmin() ? `<p style="margin:4px 0 8px">Estás en modo administrador: puedes editar cualquier ficha, cambiar PIN y eliminar jugadores (toca a un jugador en Plantel).</p>
+          <div class="row"><button class="btn" data-act="respaldo">Descargar respaldo</button><button class="btn" data-act="papelera">Papelera</button><button class="btn" data-act="claves">Cambiar claves</button></div>
           <p class="small" style="margin:10px 0 6px">Registro de jugadores nuevos: <strong>${S.registroAbierto ? 'abierto' : 'cerrado'}</strong>. ${S.registroAbierto ? 'Cualquiera con la clave del grupo puede anotarse.' : 'Solo tú puedes agregar jugadores.'}</p>
           <div class="row"><button class="btn" data-act="registro">${S.registroAbierto ? 'Cerrar registro' : 'Abrir registro'}</button><button class="btn" data-act="salir-admin">Salir del modo administrador</button></div>
           <p class="hint">Cuando termines, sal del modo administrador: mientras esté activo, tu clave queda guardada en este celular.</p>`
@@ -841,9 +844,12 @@ async function verPapelera() {
   let r;
   try { r = await rpc('papelera', { a: auth() }); } catch { toast('Sin conexión. Inténtalo de nuevo.'); return; }
   if (!r.ok) { manejarError(r.error); return; }
-  const ps = r.partidos || [];
-  openSheet(`<h2>Papelera</h2>`, `<p class="muted small" style="margin:0 0 8px">Los partidos borrados quedan aquí. Si alguien borró uno por error, recupéralo con sus notas y votos.</p>
-    ${ps.length ? `<div class="lista">${ps.map(m => `<div class="it"><span><span class="num">${esc(fmtFecha(m.fecha, { day: 'numeric', month: 'short', year: 'numeric' }))} <strong>${+m.golesA}–${+m.golesB}</strong> vs ${esc(rivalDe(m))}</span> <span class="muted small">${esc(m.lugar || '')}</span></span><button class="btn" data-act="restaurar" data-id="${esc(m.id)}">Recuperar</button></div>`).join('')}</div>` : '<p class="muted">No hay partidos borrados.</p>'}`, { type: 'papelera' });
+  const ps = r.partidos || [], js = r.jugadores || [];
+  openSheet(`<h2>Papelera</h2>`, `<div class="lbl2">Jugadores</div>
+    ${js.length ? `<div class="lista">${js.map(p => `<div class="it"><span class="pname">${esc(p.apodo || p.nombre)}</span><button class="btn" data-act="restaurar-jugador" data-id="${esc(p.id)}">Recuperar</button></div>`).join('')}</div>` : '<p class="muted" style="margin:0">No hay jugadores eliminados.</p>'}
+    <div class="lbl2" style="margin-top:16px">Partidos</div>
+    ${ps.length ? `<div class="lista">${ps.map(m => `<div class="it"><span><span class="num">${esc(fmtFecha(m.fecha, { day: 'numeric', month: 'short', year: 'numeric' }))} <strong>${+m.golesA}–${+m.golesB}</strong> vs ${esc(rivalDe(m))}</span> <span class="muted small">${esc(m.lugar || '')}</span></span><button class="btn" data-act="restaurar" data-id="${esc(m.id)}">Recuperar</button></div>`).join('')}</div>` : '<p class="muted" style="margin:0">No hay partidos borrados.</p>'}
+    <p class="hint">Todo se recupera como estaba: los jugadores con su PIN y sus estadísticas, y los partidos con sus notas.</p>`, { type: 'papelera' });
 }
 async function activarAdmin() {
   const clave = $('#adm-in').value;
@@ -870,7 +876,7 @@ function playerForm(p, paraMi, esParche) {
     <div class="row"><div class="field"><label for="pf-num">Número de camiseta</label><input id="pf-num" type="number" min="0" max="99" inputmode="numeric" value="${esc(p?.numero ?? '')}"></div>
       <div class="field"><label for="pf-pie">Pie hábil</label><select id="pf-pie">${['', 'Derecho', 'Izquierdo', 'Los dos'].map(v => `<option value="${v}" ${p?.pie === v ? 'selected' : ''}>${v || '—'}</option>`).join('')}</select></div></div>
     ${puedePin ? `<div class="field"><label for="pf-pin">${pinTxt}</label><input id="pf-pin" class="pin num" inputmode="numeric" pattern="[0-9]{4}" maxlength="4" autocomplete="off" ${nuevo ? 'required' : ''}></div>` : ''}
-    <div class="row spread">${p && esAdmin() ? (stats()[p.id].pj === 0 ? `<button type="button" class="btn warn" data-act="del-player" data-id="${esc(p.id)}">Eliminar</button>` : `<span class="hint">No se puede eliminar: ya jugó partidos.</span>`) : '<span></span>'}<button class="btn pri" type="submit">Guardar</button></div>
+    <div class="row spread">${p && esAdmin() ? `<button type="button" class="btn warn" data-act="del-player" data-id="${esc(p.id)}">Eliminar</button>` : '<span></span>'}<button class="btn pri" type="submit">Guardar</button></div>
    </form>`, { type: 'player', id: p?.id, paraMi: !!paraMi, parche: esParche });
 }
 async function savePlayer() {
@@ -918,7 +924,7 @@ function playerSheet(id) {
     ${S.players.length > 1 ? `<button class="btn full" data-act="comparar" data-id="${esc(id)}">Comparar con otro jugador</button>` : ''}
     ${vLogros(id, s)}
     <div><div class="lbl2">Últimos partidos</div>${rows || '<p class="muted">Todavía no juega ningún partido cargado.</p>'}</div>
-    ${puedeEditar ? `<div class="row"><button class="btn" data-act="edit-player" data-id="${esc(id)}">Editar datos${esAdmin() ? ' o PIN' : ''}</button></div>` : ''}`, { type: 'pview', id });
+    ${puedeEditar ? `<div class="row"><button class="btn" data-act="edit-player" data-id="${esc(id)}">Editar datos${esAdmin() ? ' o PIN' : ''}</button>${esAdmin() ? `<button class="btn warn" data-act="del-player" data-id="${esc(id)}">Eliminar jugador</button>` : ''}</div>${esAdmin() ? '<p class="hint" style="margin:0">Si lo eliminas, sale del plantel, del ranking y de los avisos. Los partidos que jugó no cambian, y lo puedes recuperar en Tu cuenta, Papelera.</p>' : ''}` : ''}`, { type: 'pview', id });
 }
 
 /* formulario de partido */
@@ -932,15 +938,15 @@ function matchForm(m, pre) {
     if (draft.golesA !== ga) { draft.golesA = ga; draft.tocado = true; }
   }
   if (pre) { pre.A.forEach(id => draft.asign[id] = 'A'); Object.assign(draft.pos, pre.pos || {}); }
-  for (const id of Object.keys(draft.asign)) draft.pos[id] ||= pById(id)?.posicion || '';
+  for (const id of Object.keys(draft.asign)) draft.pos[id] ||= conocido(id)?.posicion || '';
   const voy = new Set(S.anotados.map(a => a.id));
-  draft.orden = [...S.players].sort((a, b) => (!!draft.asign[b.id] - !!draft.asign[a.id]) || (voy.has(b.id) - voy.has(a.id)) || (a.apodo || a.nombre).localeCompare(b.apodo || b.nombre)).map(p => p.id);
+  draft.orden = [...S.players, ...S.eliminados.filter(p => draft.asign[p.id])].sort((a, b) => (!!draft.asign[b.id] - !!draft.asign[a.id]) || (voy.has(b.id) - voy.has(a.id)) || (a.apodo || a.nombre).localeCompare(b.apodo || b.nombre)).map(p => p.id);
   openSheet(`<h2>${m ? 'Editar partido' : 'Cargar resultado'}</h2>`, `<div id="mf"></div>`, { type: 'match' });
   renderMatchForm();
 }
 function renderMatchForm() {
   const d = draft;
-  const ps = d.orden.map(pById).filter(Boolean);
+  const ps = d.orden.map(conocido).filter(Boolean);
   $('#mf').innerHTML = `<div class="stack">
    <div class="row"><div class="field"><label for="mf-fecha">Fecha</label><input id="mf-fecha" type="date" value="${esc(d.fecha)}"></div>
     <div class="field"><label for="mf-lugar">Cancha</label><input id="mf-lugar" maxlength="50" value="${esc(d.lugar)}" placeholder="Ej: Club Ñuñoa, cancha 3"></div></div>
@@ -988,7 +994,7 @@ function matchSheet(id) {
   const nv = +S.votantes[id] || 0;
   const fig = figuras(m);
   const team = ids => `<div class="team"><div class="lbl2">Los que jugaron</div><ul>${ids.map(pid => `<li><span>${esc(pName(pid))}${fig.ids.includes(pid) ? ` <span class="me-tag">${ic('gato')}Gato</span>` : ''}</span><span class="small muted num">${+m.goles?.[pid] ? plural(+m.goles[pid], 'gol', 'goles') + ' ' : ''}${+m.asist?.[pid] ? +m.asist[pid] + ' asist. ' : ''}${np[pid] ? `<span class="badge-n">${fmt1(np[pid].avg)}</span>` : ''}</span></li>`).join('')}</ul></div>`;
-  const votables = [...(m.equipoA || []), ...(m.equipoB || [])].filter(pid => pById(pid) && pid !== me?.id);
+  const votables = [...(m.equipoA || []), ...(m.equipoB || [])].filter(pid => conocido(pid) && pid !== me?.id);
   myRates = Object.fromEntries(Object.entries(mine?.notas || {}).filter(([pid]) => votables.includes(pid)));
   rateCtx = { mid: id, votables, existia: !!mine };
   const puestas = votables.filter(pid => myRates[pid]);
@@ -1017,7 +1023,7 @@ function votoSheet(i = 0) {
       <button class="btn pri full grande" data-act="save-rates">Guardar mis notas</button>`, { type: 'voto' });
     return;
   }
-  const pid = ids[pasoVoto], p = pById(pid) || {}, puesto = posDe(m, pid), g = +m.goles?.[pid] || 0, a = +m.asist?.[pid] || 0, cur = +myRates[pid] || 0;
+  const pid = ids[pasoVoto], p = conocido(pid) || {}, puesto = posDe(m, pid), g = +m.goles?.[pid] || 0, a = +m.asist?.[pid] || 0, cur = +myRates[pid] || 0;
   const hizo = [puesto ? POS[puesto] : '', g ? plural(g, 'gol', 'goles') : '', a ? plural(a, 'asistencia') : ''].filter(Boolean).join(', ');
   openSheet(`<h2>Votar <span class="num">${pasoVoto + 1} de ${n}</span></h2><div class="small">Contra ${esc(rivalDe(m))}, ${esc(fmtFecha(m.fecha))}</div>`, `${barra}
     <div class="voto-jugador">${polera(p)}
@@ -1097,7 +1103,7 @@ document.addEventListener('click', async e => {
   if (ds.voy) { if (!necesitaJugador()) return; const on = t.getAttribute('aria-pressed') === 'true'; once(() => accion('anotar', { p_player: ds.voy, p_voy: !on })); return; }
   if (ds.asig !== undefined && draft) {
     keepInputs();
-    if (ds.asig) { draft.asign[ds.id] = ds.asig; draft.pos[ds.id] ||= pById(ds.id)?.posicion || ''; }
+    if (ds.asig) { draft.asign[ds.id] = ds.asig; draft.pos[ds.id] ||= conocido(ds.id)?.posicion || ''; }
     else { delete draft.asign[ds.id]; delete draft.pos[ds.id]; delete draft.goles[ds.id]; delete draft.asist[ds.id]; if (draft.mvp === ds.id) draft.mvp = ''; }
     syncScore(); renderMatchForm(); return;
   }
@@ -1125,10 +1131,11 @@ document.addEventListener('click', async e => {
     case 'respaldo': once(descargarRespaldo); break;
     case 'papelera': once(verPapelera); break;
     case 'restaurar': once(async () => { if (await accion('restaurar_partido', { p_id: ds.id }, 'Partido recuperado')) verPapelera(); }); break;
+    case 'restaurar-jugador': once(async () => { if (await accion('restaurar_jugador', { p_id: ds.id }, 'Jugador recuperado')) verPapelera(); }); break;
     case 'edit-player': playerForm(pById(ds.id)); break;
     case 'del-player':
       if (armedDel !== t) { arm(t, '¿Seguro? Toca otra vez'); return; }
-      disarm(); once(async () => { if (await accion('borrar_jugador', { p_id: ds.id }, 'Jugador eliminado')) closeSheet(); }); break;
+      disarm(); once(async () => { if (await accion('borrar_jugador', { p_id: ds.id }, 'Jugador eliminado. Lo puedes recuperar en la papelera.')) closeSheet(); }); break;
     case 'new-match': if (necesitaJugador()) matchForm(null); break;
     case 'edit-match': if (necesitaJugador()) matchForm(S.matches.find(m => m.id === ds.id)); break;
     case 'save-match': once(saveMatch); break;
