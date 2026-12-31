@@ -119,7 +119,7 @@ main > .sec-h:not(:first-child){margin-top:14px}
 .empty p{color:var(--muted);margin:8px 0}
 .mas summary{cursor:pointer;color:var(--muted);font-size:14px;font-weight:600;padding:8px 0;list-style:none;display:inline-flex;gap:6px;align-items:center}
 .mas summary::-webkit-details-marker{display:none}
-.mas summary .ic{width:13px;height:13px;transition:transform .18s var(--ease)}
+.mas summary .ic{width:18px;height:18px;transition:transform .18s var(--ease)}
 .mas[open] summary .ic{transform:rotate(180deg)}
 .mas p{margin:0 0 6px;font-size:14px;color:var(--muted);max-width:65ch}
 
@@ -177,7 +177,7 @@ tr.soy td,tr.soy td:nth-child(2){background:var(--amarilla-2)}
 
 /* la pelea por el gato: lo único con fondo amarillo en toda la app */
 .pelea-card{background:var(--amarilla);color:var(--on-amarilla);border-radius:12px;padding:14px;position:relative;overflow:hidden}
-.pelea-card > .ic{position:absolute;right:-18px;bottom:-30px;width:150px;height:150px;opacity:.12}
+.pelea-card > .ic{position:absolute;right:-14px;bottom:-46px;width:116px;height:116px;opacity:.12}
 .pelea-card h3{font-size:18px}
 .pelea-card > .row{flex-wrap:nowrap}.pelea-card > .row .btn{flex:none;padding-inline:11px}
 .pelea-card .muted{color:inherit;opacity:.8}
@@ -329,9 +329,9 @@ tr.soy td,tr.soy td:nth-child(2){background:var(--amarilla-2)}
 .rachas li .ic{color:var(--marca)} .rachas li strong{margin-left:auto;font-size:18px}
 .logros{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px 10px;margin-top:10px}
 .logro{display:flex;flex-direction:column;align-items:center;text-align:center}
-.logro .medalla{width:58px;height:58px;border-radius:50%;background:var(--pitch);color:var(--on-pitch);display:grid;place-items:center;position:relative;margin-bottom:10px}
-.logro .medalla .ic{width:27px;height:27px;margin-top:-4px}
-.logro .medalla b{position:absolute;bottom:-7px;background:var(--amarilla);color:var(--on-amarilla);border-radius:6px;padding:2px 7px;font-size:14px;font-weight:800;line-height:1.15}
+.logro .medalla{height:44px;color:var(--marca);display:flex;align-items:center;gap:4px;margin-bottom:4px}
+.logro .medalla .ic{width:36px;height:36px}
+.logro .medalla b{color:var(--ink);font-size:24px;font-weight:800;font-stretch:82%;line-height:1}
 .logro > span:last-child{font-size:13px;color:var(--muted);line-height:1.25}
 .comparar{table-layout:fixed;min-width:0}
 .comparar th,.comparar td{padding:0 6px;height:46px;text-align:center;position:static!important;background:none!important;box-shadow:none!important}

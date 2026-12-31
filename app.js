@@ -1,7 +1,7 @@
 import { CONFIG } from './config.js';
 import { ic } from './icons.js';
 
-const VERSION = 'v26'; // subirla junto con CACHE en sw.js y version.json en cada publicación
+const VERSION = 'v27'; // subirla junto con CACHE en sw.js y version.json en cada publicación
 const POS = { POR: 'Arquero', DEF: 'Defensa', MED: 'Volante', DEL: 'Delantero' };
 const POS_CORTO = { POR: 'Arq', DEF: 'Def', MED: 'Vol', DEL: 'Del' };
 const NOSOTROS = 'Los Favoritos';
@@ -18,6 +18,9 @@ try { SES = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch { SES =
 function guardarSes() { try { localStorage.setItem(KEY, JSON.stringify(SES)); } catch {} }
 const auth = () => ({ grupo: SES.grupo || '', jugador: SES.jugador || '', pin: SES.pin || '', admin: SES.admin || '' });
 const esAdmin = () => !!SES.admin;
+// Este celular ya usó la clave de administrador: aquí sale "Eliminar" aunque haya salido de ese modo. A los demás no les aparece.
+const fueAdmin = () => { try { return localStorage.getItem('favoritos-fue-admin') === '1'; } catch { return false; } };
+const marcarAdmin = () => { try { localStorage.setItem('favoritos-fue-admin', '1'); } catch {} };
 
 /* ---------- conexión con Supabase ---------- */
 // Corta una conexión que se quedó pegada: si no, los botones de guardar dejarían de responder.
@@ -249,7 +252,7 @@ function rivalSheet(k) {
 /* ---------- rachas y logros ---------- */
 const RACHAS = {
   gol: { ico: 'partidos', l: 'Partidos seguidos haciendo goles', min: 2 },
-  gana: { ico: 'fuego', l: 'Partidos seguidos ganando', min: 2 },
+  gana: { ico: 'copa', l: 'Partidos seguidos ganando', min: 2 },
   invicto: { ico: 'escudo', l: 'Partidos seguidos sin perder', min: 3 },
   falta: { ico: 'calendario', l: 'Partidos seguidos sin faltar', min: 3 },
 };
@@ -829,7 +832,7 @@ function cuentaSheet() {
           <p class="small" style="margin:10px 0 6px">Registro de jugadores nuevos: <strong>${S.registroAbierto ? 'abierto' : 'cerrado'}</strong>. ${S.registroAbierto ? 'Cualquiera con la clave del grupo puede anotarse.' : 'Solo tú puedes agregar jugadores.'}</p>
           <div class="row"><button class="btn" data-act="registro">${S.registroAbierto ? 'Cerrar registro' : 'Abrir registro'}</button><button class="btn" data-act="salir-admin">Salir del modo administrador</button></div>
           <p class="hint">Cuando termines, sal del modo administrador: mientras esté activo, tu clave queda guardada en este celular.</p>`
-        : `<form id="f-admin" class="row" style="margin-top:6px"><div class="field"><label for="adm-in">Clave de administrador</label><input id="adm-in" type="password" autocomplete="current-password" required></div><button class="btn" type="submit" style="align-self:flex-end">Activar</button></form>`}</div>
+        : `<p class="small muted" style="margin:4px 0 0">Para eliminar jugadores y parches, cambiar un PIN o abrir la papelera.</p><form id="f-admin" class="row" style="margin-top:6px"><div class="field"><label for="adm-in">Clave de administrador</label><input id="adm-in" type="password" autocomplete="current-password" required></div><button class="btn" type="submit" style="align-self:flex-end">Activar</button></form>`}</div>
       ${cuentaPush()}
       ${instalada ? '' : `<div><div class="lbl2">Instalar en tu celular</div>
         ${instalarEvt ? `<p style="margin:4px 0 8px">Agrega Los Favoritos a tu pantalla de inicio como una app.</p><button class="btn pri" data-act="instalar">Instalar app</button>`
@@ -907,7 +910,7 @@ async function activarAdmin() {
   try { r = await rpc('entrar', { a: { grupo: SES.grupo, admin: clave } }); }
   catch { toast('Sin conexión. Inténtalo de nuevo.'); return; }
   if (!r.ok) { if (r.error === 'grupo' || r.error === 'clave_cambiada') manejarError(r.error); else toast(ERRORES[r.error] || 'No se pudo activar.'); return; }
-  SES.admin = clave; guardarSes(); closeSheet(); toast('Modo administrador activado'); render();
+  SES.admin = clave; marcarAdmin(); guardarSes(); closeSheet(); toast('Modo administrador activado'); render();
 }
 
 function playerForm(p, paraMi, esParche) {
@@ -974,7 +977,7 @@ function playerSheet(id) {
     ${S.players.length > 1 ? `<button class="btn full" data-act="comparar" data-id="${esc(id)}">Comparar con otro jugador</button>` : ''}
     ${vLogros(id, s)}
     <div><div class="lbl2">Últimos partidos</div>${rows || '<p class="muted">Todavía no juega ningún partido cargado.</p>'}</div>
-    <div class="row">${puedeEditar ? `<button class="btn" data-act="edit-player" data-id="${esc(id)}">Editar datos${esAdmin() ? ' o PIN' : ''}</button>` : ''}<button class="btn warn" data-act="del-player" data-id="${esc(id)}">Eliminar ${p.parche ? 'parche' : 'jugador'}</button></div>${esAdmin() ? '<p class="hint" style="margin:0">Si lo eliminas, sale del plantel, del ranking y de los avisos. Los partidos que jugó no cambian, y lo puedes recuperar en Tu cuenta, Papelera.</p>' : ''}`, { type: 'pview', id });
+    ${puedeEditar || esAdmin() || fueAdmin() ? `<div class="row">${puedeEditar ? `<button class="btn" data-act="edit-player" data-id="${esc(id)}">Editar datos${esAdmin() ? ' o PIN' : ''}</button>` : ''}${esAdmin() || fueAdmin() ? `<button class="btn warn" data-act="del-player" data-id="${esc(id)}">Eliminar ${p.parche ? 'parche' : 'jugador'}</button>` : ''}</div>` : ''}${esAdmin() ? '<p class="hint" style="margin:0">Si lo eliminas, sale del plantel, del ranking y de los avisos. Los partidos que jugó no cambian, y lo puedes recuperar en Tu cuenta, Papelera.</p>' : ''}`, { type: 'pview', id });
 }
 
 /* formulario de partido */
@@ -1218,7 +1221,7 @@ document.addEventListener('click', async e => {
       if (armedDel !== t) { arm(t, '¿Vaciar? Toca otra vez'); return; }
       disarm(); once(() => accion('vaciar_anotados', {}, 'Lista vaciada')); break;
     case 'salir-jugador': olvidarJugador(); closeSheet(); render(); quienEres(); break;
-    case 'salir-admin': delete SES.admin; guardarSes(); closeSheet(); toast('Saliste del modo administrador'); render(); break;
+    case 'salir-admin': marcarAdmin(); delete SES.admin; guardarSes(); closeSheet(); toast('Saliste del modo administrador'); render(); break;
     case 'salir-grupo': apagarPush(); SES = {}; guardarSes(); closeSheet(); S.pantalla = 'grupo'; render(); break;
     case 'instalar': if (instalarEvt) {
       const ev = instalarEvt; instalarEvt = null; bannerOculto = true; closeSheet(); refrescarBanner();
