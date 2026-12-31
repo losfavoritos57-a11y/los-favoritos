@@ -1,7 +1,7 @@
 import { CONFIG } from './config.js';
 import { ic } from './icons.js';
 
-const VERSION = 'v27'; // subirla junto con CACHE en sw.js y version.json en cada publicación
+const VERSION = 'v28'; // subirla junto con CACHE en sw.js y version.json en cada publicación
 const POS = { POR: 'Arquero', DEF: 'Defensa', MED: 'Volante', DEL: 'Delantero' };
 const POS_CORTO = { POR: 'Arq', DEF: 'Def', MED: 'Vol', DEL: 'Del' };
 const NOSOTROS = 'Los Favoritos';
@@ -252,7 +252,6 @@ function rivalSheet(k) {
 /* ---------- rachas y logros ---------- */
 const RACHAS = {
   gol: { ico: 'partidos', l: 'Partidos seguidos haciendo goles', min: 2 },
-  gana: { ico: 'copa', l: 'Partidos seguidos ganando', min: 2 },
   invicto: { ico: 'escudo', l: 'Partidos seguidos sin perder', min: 3 },
   falta: { ico: 'calendario', l: 'Partidos seguidos sin faltar', min: 3 },
 };
@@ -265,7 +264,7 @@ function rachas() {
       const fue = (m.equipoA || []).includes(id);
       const sigue = (k, si) => { r[k].hoy = si ? r[k].hoy + 1 : 0; r[k].mejor = Math.max(r[k].mejor, r[k].hoy); };
       sigue('falta', fue); if (!fue) continue;
-      sigue('gol', +m.goles?.[id] > 0); sigue('gana', a > b); sigue('invicto', a >= b);
+      sigue('gol', +m.goles?.[id] > 0); sigue('invicto', a >= b);
     }
   }
   return out;
@@ -274,7 +273,6 @@ const LOGROS = [
   { ico: 'plantel', l: 'Partidos jugados', metas: [5, 10, 25, 50, 100], f: x => x.s.pj },
   { ico: 'partidos', l: 'Goles', metas: [5, 10, 25, 50, 100], f: x => x.s.g },
   { ico: 'pase', l: 'Asistencias', metas: [5, 10, 25, 50, 100], f: x => x.s.a },
-  { ico: 'copa', l: 'Partidos ganados', metas: [5, 10, 25, 50, 100], f: x => x.s.pg },
   { ico: 'gato', l: 'Veces gato del partido', metas: [1, 3, 5, 10, 25], f: x => x.s.mvp },
   { ico: 'estrella', l: 'Partidos con 3 goles o más', metas: [1, 3, 5, 10], f: x => x.tripletas },
   { ico: 'mano', l: 'Vallas invictas de arquero o defensa', metas: [1, 3, 5, 10, 25], f: x => x.vallas },
