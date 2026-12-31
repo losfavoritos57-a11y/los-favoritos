@@ -1,7 +1,7 @@
 import { CONFIG } from './config.js';
 import { ic } from './icons.js';
 
-const VERSION = 'v24'; // subirla junto con CACHE en sw.js y version.json en cada publicación
+const VERSION = 'v25'; // subirla junto con CACHE en sw.js y version.json en cada publicación
 const POS = { POR: 'Arquero', DEF: 'Defensa', MED: 'Volante', DEL: 'Delantero' };
 const POS_CORTO = { POR: 'Arq', DEF: 'Def', MED: 'Vol', DEL: 'Del' };
 const NOSOTROS = 'Los Favoritos';
@@ -9,7 +9,7 @@ const rivalDe = m => m.rival || 'Rival';
 const resultado = (a, b) => a > b ? 'Ganamos' : a < b ? 'Perdimos' : 'Empatamos';
 const VISTAS = ['ranking', 'partidos', 'plantel', 'proxima'];
 const S = { players: [], eliminados: [], matches: [], notasRes: [], figuraRes: [], votantes: {}, misVotos: [], minVotos: 3, registroAbierto: true, anotados: [], proxima: null, cargado: false, sinRed: false,
-  view: 'ranking', sort: 'pts', rankPos: '', posSort: 'nota', periodo: '', verRivales: false, pushClave: null, pantalla: 'cargando' };
+  view: 'ranking', sort: 'g', rankPos: '', posSort: 'nota', periodo: '', verRivales: false, pushClave: null, pantalla: 'cargando' };
 
 /* ---------- sesión (queda guardada solo en este celular) ---------- */
 const KEY = 'favoritos-sesion';
@@ -170,7 +170,7 @@ function stats(ms = S.matches) {
   }
   const ids = ms === S.matches ? null : new Set(ms.map(m => m.id));
   for (const n of S.notasRes) if (conocido(n.id) && (!ids || ids.has(n.matchId))) { const s = P(n.id); s.ns += +n.suma || 0; s.nc += +n.n || 0; s.pn++; }
-  for (const s of Object.values(st)) { s.pts = 3 * s.pg + s.pe; s.rend = s.pj ? s.pts / (3 * s.pj) : 0; s.nota = s.nc ? s.ns / s.nc : null; s.forma = s.forma.slice(-5); }
+  for (const s of Object.values(st)) { s.ga = s.g + s.a; s.nota = s.nc ? s.ns / s.nc : null; s.forma = s.forma.slice(-5); }
   return st;
 }
 // Puesto de alguien en un partido: el anotado ese día o, si falta, el de su ficha.
@@ -187,7 +187,7 @@ function statsPos(pos, ms = S.matches) {
       const n = notas[m.id]?.[id]; if (n) { s.ns += +n.suma || 0; s.nc += +n.n || 0; }
     }
   }
-  for (const s of Object.values(st)) { s.nota = s.nc ? s.ns / s.nc : null; s.rend = (3 * s.pg + s.pe) / (3 * s.pj); }
+  for (const s of Object.values(st)) { s.nota = s.nc ? s.ns / s.nc : null; }
   return st;
 }
 function notasPartido(mid) {
@@ -196,12 +196,11 @@ function notasPartido(mid) {
   return out;
 }
 const SORTS = {
-  pts: { l: 'Puntos', f: s => [s.pts, s.rend, s.g] },
-  rend: { l: 'Rendimiento', f: s => [s.pj ? s.rend : -1, s.pj, s.pts] },
-  g: { l: 'Goleadores', f: s => [s.g, -s.pj] },
-  a: { l: 'Asistencias', f: s => [s.a, -s.pj] },
+  g: { l: 'Goles', f: s => [s.g, s.a, -s.pj] },
+  a: { l: 'Asistencias', f: s => [s.a, s.g, -s.pj] },
+  ga: { l: 'Goles + asistencias', f: s => [s.ga, s.g, -s.pj] },
   nota: { l: 'Mejor nota', f: s => [s.nota ?? -1, s.nc] },
-  mvp: { l: 'Gatos', f: s => [s.mvp, s.pts] },
+  mvp: { l: 'Gatos', f: s => [s.mvp, s.ga] },
 };
 function ranked(st, key) {
   const f = SORTS[key].f;
@@ -313,11 +312,11 @@ function compararSheet(a, b) {
   const st = stats(), ra = rachas(), me = myPlayer();
   if (!pById(b) || b === a) b = me && me.id !== a ? me.id : ps.filter(p => p.id !== a).sort((x, y) => st[y.id].pj - st[x.id].pj)[0]?.id;
   if (!pById(a) || !b) { toast('Falta otro jugador para comparar.'); return; }
-  const A = st[a], B = st[b], por = (n, s) => s.pj ? +(n / s.pj).toFixed(1) : null, pct = s => s.pj ? Math.round(s.rend * 100) : null;
+  const A = st[a], B = st[b], por = (n, s) => s.pj ? +(n / s.pj).toFixed(1) : null;
   const ent = n => n ?? '-', filas = [
-    ['Nota', A.nota == null ? null : +A.nota.toFixed(1), B.nota == null ? null : +B.nota.toFixed(1), fmt1], ['Partidos jugados', A.pj, B.pj, ent], ['Rendimiento', pct(A), pct(B), n => n == null ? '-' : n + '%'], ['Puntos', A.pts, B.pts, ent],
-    ['Goles', A.g, B.g, ent], ['Goles por partido', por(A.g, A), por(B.g, B), fmt1], ['Asistencias', A.a, B.a, ent], ['Veces gato', A.mvp, B.mvp, ent],
-    ['Mejor racha con goles', ra[a].gol.mejor, ra[b].gol.mejor, ent], ['Mejor racha ganando', ra[a].gana.mejor, ra[b].gana.mejor, ent],
+    ['Nota', A.nota == null ? null : +A.nota.toFixed(1), B.nota == null ? null : +B.nota.toFixed(1), fmt1], ['Partidos jugados', A.pj, B.pj, ent],
+    ['Goles', A.g, B.g, ent], ['Goles por partido', por(A.g, A), por(B.g, B), fmt1], ['Asistencias', A.a, B.a, ent], ['Goles + asistencias', A.ga, B.ga, ent], ['Veces gato', A.mvp, B.mvp, ent],
+    ['Mejor racha con goles', ra[a].gol.mejor, ra[b].gol.mejor, ent],
   ];
   const sel = (id, v, otro, txt) => `<select id="${id}" aria-label="${txt}">${ps.filter(p => p.id !== otro).map(p => `<option value="${esc(p.id)}" ${p.id === v ? 'selected' : ''}>${esc(p.apodo || p.nombre)}</option>`).join('')}</select>`;
   const gana = (x, y) => x != null && (y == null || x > y) ? ' class="mejor"' : '';
@@ -568,11 +567,11 @@ const vistasRank = orden => `<div class="vistas"><button class="chip" data-rpos=
 const POS_COLS = {
   POR: [['Vallas', s => s.vallas, 'Partidos sin recibir goles'], ['GC/PJ', s => fmt1(s.gc / s.pj), 'Goles recibidos por partido']],
   DEF: [['Vallas', s => s.vallas, 'Partidos sin recibir goles'], ['GC/PJ', s => fmt1(s.gc / s.pj), 'Goles recibidos por partido'], ['Goles', s => s.g]],
-  MED: [['Rend.', s => Math.round(s.rend * 100) + '%', 'Puntos obtenidos sobre los posibles'], ['Goles', s => s.g], ['Asist.', s => s.a]],
+  MED: [['Goles', s => s.g], ['Asist.', s => s.a], ['G+A', s => s.g + s.a, 'Goles más asistencias']],
   DEL: [['Goles', s => s.g], ['Asist.', s => s.a], ['G/PJ', s => fmt1(s.g / s.pj), 'Goles por partido']],
 };
 const POS_STAT = { POR: 'Vallas invictas', DEF: 'Vallas invictas', MED: 'Goles + asistencias', DEL: 'Goles' };
-const POS_ORDEN = { POR: s => [s.vallas, -s.gc / s.pj], DEF: s => [s.vallas, -s.gc / s.pj, s.g], MED: s => [s.g + s.a, s.rend], DEL: s => [s.g, s.a] };
+const POS_ORDEN = { POR: s => [s.vallas, -s.gc / s.pj], DEF: s => [s.vallas, -s.gc / s.pj, s.g], MED: s => [s.g + s.a, s.g], DEL: s => [s.g, s.a] };
 function vRankingPos(pos) {
   const st = statsPos(pos, partidosDe(S.periodo)), cols = POS_COLS[pos];
   const rk = Object.entries(st).map(([id, s]) => ({ p: pById(id), s })).sort((x, y) => {
@@ -581,8 +580,8 @@ function vRankingPos(pos) {
     for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return b[i] - a[i];
     return (x.p.apodo || x.p.nombre).localeCompare(y.p.apodo || y.p.nombre);
   });
-  const tabla = rk.length ? `<div class="tbl-wrap"><table><thead><tr><th>#</th><th class="l">Jugador</th><th title="Partidos jugados de ${POS[pos].toLowerCase()}">PJ</th><th title="Ganados-Empatados-Perdidos">G-E-P</th>${cols.map(c => `<th${c[2] ? ` title="${c[2]}"` : ''}>${c[0]}</th>`).join('')}<th title="Promedio de las notas en esos partidos">Nota</th></tr></thead>
-    <tbody>${rk.map(({ p, s }, i) => `<tr data-player="${esc(p.id)}" class="${i === 0 ? 'top1' : ''}${p.id === SES.jugador ? ' soy' : ''}"><td class="pos"><span>${i + 1}</span></td><td class="l"><span class="pname">${esc(p.apodo || p.nombre)}</span>${parcheTag(p)}${meTag(p)}</td><td class="num">${s.pj}</td><td class="num">${s.pg}-${s.pe}-${s.pp}</td>${cols.map(c => `<td class="num">${c[1](s)}</td>`).join('')}<td class="num${S.posSort === 'nota' ? ' hl' : ''}">${fmt1(s.nota)}</td></tr>`).join('')}</tbody></table></div>`
+  const tabla = rk.length ? `<div class="tbl-wrap"><table><thead><tr><th>#</th><th class="l">Jugador</th><th title="Partidos jugados de ${POS[pos].toLowerCase()}">PJ</th>${cols.map(c => `<th${c[2] ? ` title="${c[2]}"` : ''}>${c[0]}</th>`).join('')}<th title="Promedio de las notas en esos partidos">Nota</th></tr></thead>
+    <tbody>${rk.map(({ p, s }, i) => `<tr data-player="${esc(p.id)}" class="${i === 0 ? 'top1' : ''}${p.id === SES.jugador ? ' soy' : ''}"><td class="pos"><span>${i + 1}</span></td><td class="l"><span class="pname">${esc(p.apodo || p.nombre)}</span>${parcheTag(p)}${meTag(p)}</td><td class="num">${s.pj}</td>${cols.map(c => `<td class="num">${c[1](s)}</td>`).join('')}<td class="num${S.posSort === 'nota' ? ' hl' : ''}">${fmt1(s.nota)}</td></tr>`).join('')}</tbody></table></div>`
     : `<div class="note empty"><h3>Nadie ha jugado de ${POS[pos].toLowerCase()} todavía</h3><p>Cuando carguen partidos marcando dónde jugó cada uno, aparece aquí.</p></div>`;
   return `${vistasRank(selOrden([['nota', 'Nota'], ['stat', POS_STAT[pos]]], S.posSort))}<div class="sec-h"><h2>Mejores ${POS[pos].toLowerCase()}s</h2></div>${tabla}
     ${mas('puesto', 'Cómo se calcula', `Cuenta solo los partidos jugados de ${POS[pos].toLowerCase()}: si alguien rota, cada puesto lleva su propia cuenta. Si en un partido no se anotó el puesto, se usa el de su ficha. La nota es el promedio que le pusieron en esos partidos.`)}`;
@@ -600,26 +599,26 @@ function vRanking() {
   if (S.rankPos) return vRankingPos(S.rankPos);
   const ms = partidosDe(S.periodo), st = stats(ms), rk = ranked(st, S.sort);
   const best = k => ranked(st, k)[0];
-  const lider = best('pts'), gol = best('g'), nota = best('nota');
+  const gol = best('g'), asi = best('a'), nota = best('nota');
   const gp = S.periodo ? gatoDe(S.periodo) : null;
   const enCurso = S.periodo[0] === 'M' ? S.periodo.slice(1) === hoyMes() : S.periodo.slice(1) === today().slice(0, 4);
   const pod = ms.length ? vLideres([
-    lider.s.pts && [lider.p.id, `Puntero con <b>${lider.s.pts}</b>`],
-    gol.s.g && [gol.p.id, `Goleador con <b>${gol.s.g}</b>`],
+    gol.s.g && [gol.p.id, `<b>${gol.s.g}</b> ${gol.s.g === 1 ? 'gol' : 'goles'}`],
+    asi.s.a && [asi.p.id, `<b>${asi.s.a}</b> ${asi.s.a === 1 ? 'asistencia' : 'asistencias'}`],
     ...(gp ? gp.ids.map(id => [id, `${enCurso ? 'Va de gato' : 'Gato'} con <b>${fmt1(gp.nota)}</b>`]) : [nota.s.nota != null && [nota.p.id, `Mejor nota: <b>${fmt1(nota.s.nota)}</b>`]]),
   ].filter(Boolean)) : '';
   // La columna por la que se ordena va primero, para verla sin mover la tabla. Tocar otra columna ordena por ella.
-  const COLS = { pts: ['Pts', s => s.pts, 'Puntos'], nota: ['Nota', s => fmt1(s.nota), 'Promedio de las notas que le pusieron'], g: ['Goles', s => s.g, 'Goles'], a: ['Asist.', s => s.a, 'Asistencias'], rend: ['Rend.', s => s.pj ? Math.round(s.rend * 100) + '%' : '-', 'Puntos obtenidos sobre los posibles'], mvp: ['Gatos', s => s.mvp, 'Veces que fue el de mejor nota del partido'] };
+  const COLS = { g: ['Goles', s => s.g, 'Goles'], a: ['Asist.', s => s.a, 'Asistencias'], ga: ['G+A', s => s.ga, 'Goles más asistencias'], nota: ['Nota', s => fmt1(s.nota), 'Promedio de las notas que le pusieron'], mvp: ['Gatos', s => s.mvp, 'Veces que fue el de mejor nota del partido'] };
   const resto = Object.keys(COLS).filter(k => k !== S.sort);
   const th = k => `<th class="${k === S.sort ? 'hl' : ''}" title="${COLS[k][2]}"${k === S.sort ? ' aria-sort="descending"' : ''}><button data-sort="${k}">${COLS[k][0]}</button></th>`;
   const lead = s => s.pj > 0 && SORTS[S.sort].f(s)[0] > 0;
   const rows = rk.map(({ p, s }, i) => `<tr data-player="${esc(p.id)}" class="${i === 0 && lead(s) ? 'top1' : ''}${p.id === SES.jugador ? ' soy' : ''}">
     <td class="pos num">${i + 1}</td><td class="l"><span class="pname">${esc(p.apodo || p.nombre)}</span>${parcheTag(p)}</td>
-    <td class="num hl">${COLS[S.sort][1](s)}</td><td class="num">${s.pj}</td><td class="num">${s.pg}-${s.pe}-${s.pp}</td>
-    ${resto.map(k => `<td class="num">${COLS[k][1](s)}</td>`).join('')}<td class="l">${forma(s.forma)}</td></tr>`).join('');
+    <td class="num hl">${COLS[S.sort][1](s)}</td>
+    ${resto.map(k => `<td class="num">${COLS[k][1](s)}</td>`).join('')}<td class="num">${s.pj}</td></tr>`).join('');
   return `${vistasRank(selOrden(Object.entries(SORTS).map(([k, v]) => [k, v.l]), S.sort))}${pod}
-  <div class="tbl-wrap"><table><thead><tr><th aria-label="Puesto"></th><th class="l">Jugador</th>${th(S.sort)}<th title="Partidos jugados">PJ</th><th title="Ganados, empatados y perdidos">G-E-P</th>${resto.map(th).join('')}<th class="l">Últimos 5</th></tr></thead><tbody>${rows}</tbody></table></div>
-  ${mas('tabla', 'Cómo se calcula', 'Ganar vale 3 puntos y empatar 1. Las notas van del 1 al 10, las ponen los demás después de cada partido y nadie se pone nota a sí mismo.')}
+  <div class="tbl-wrap"><table><thead><tr><th aria-label="Puesto"></th><th class="l">Jugador</th>${th(S.sort)}${resto.map(th).join('')}<th title="Partidos jugados">PJ</th></tr></thead><tbody>${rows}</tbody></table></div>
+  ${mas('tabla', 'Cómo se calcula', 'G+A son los goles más las asistencias, y PJ los partidos jugados. Si hay empate en goles, va primero el que tiene más asistencias. Las notas van del 1 al 10, las ponen los demás después de cada partido y nadie se pone nota a sí mismo.')}
   ${S.periodo ? '' : vPelea() + vRachas()}
   ${vGatos()}`;
 }
@@ -948,14 +947,14 @@ function playerSheet(id) {
   const puedeEditar = esAdmin() || id === SES.jugador || (p.parche && !!myPlayer());
   openSheet(`<div class="quien">${polera(p)}<div><h2>${esc(p.apodo || p.nombre)}${p.parche ? ' <span class="me-tag">Parche</span>' : ''}</h2><div class="small">${p.apodo && p.apodo !== p.nombre ? esc(p.nombre) + '<br>' : ''}${esc(POS[p.posicion] || 'Sin posición')}${p.posicion2 ? ' y ' + esc((POS[p.posicion2] || p.posicion2).toLowerCase()) : ''}${p.pie ? ', pie ' + esc(p.pie.toLowerCase()) : ''}</div></div></div>`, `
     <div class="statgrid num">
-     <div><div class="v">${fmt1(s.nota)}</div><div class="k">Nota (${plural(s.nc, 'voto')})</div></div>
-     <div><div class="v">${s.pj}</div><div class="k">Jugados</div></div>
-     <div><div class="v">${s.pg}-${s.pe}-${s.pp}</div><div class="k">Gan-Emp-Per</div></div>
-     <div><div class="v">${s.pts}</div><div class="k">Puntos</div></div>
      <div><div class="v">${s.g}</div><div class="k">Goles</div></div>
      <div><div class="v">${s.a}</div><div class="k">Asistencias</div></div>
-     <div><div class="v">${s.mvp}</div><div class="k">Gatos</div></div>
+     <div><div class="v">${s.pj}</div><div class="k">Jugados</div></div>
+     <div><div class="v">${fmt1(s.nota)}</div><div class="k">Nota (${plural(s.nc, 'voto')})</div></div>
      <div><div class="v">${s.pj ? (s.g / s.pj).toFixed(1).replace('.', ',') : '-'}</div><div class="k">Goles por partido</div></div>
+     <div><div class="v">${s.pj ? (s.a / s.pj).toFixed(1).replace('.', ',') : '-'}</div><div class="k">Asist. por partido</div></div>
+     <div><div class="v">${s.ga}</div><div class="k">Goles + asist.</div></div>
+     <div><div class="v">${s.mvp}</div><div class="k">Gatos</div></div>
     </div>
     ${(c => Object.keys(c).length ? `<p class="small muted" style="margin:0">Ha jugado de ${new Intl.ListFormat('es-CL').format(Object.entries(c).sort((x, y) => y[1] - x[1]).map(([k, n]) => `${esc((POS[k] || k).toLowerCase())} (${n})`))}.</p>` : '')(S.matches.reduce((c, m) => { if ((m.equipoA || []).includes(id) || (m.equipoB || []).includes(id)) { const k = posDe(m, id); if (k) c[k] = (c[k] || 0) + 1; } return c; }, {}))}
     ${S.players.length > 1 ? `<button class="btn full" data-act="comparar" data-id="${esc(id)}">Comparar con otro jugador</button>` : ''}
